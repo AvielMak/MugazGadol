@@ -483,7 +483,7 @@ function stageCaptionFor(step: StepKey, series: SeriesKey): string {
     return `מחיר ריאלי בשקלי ${base} (צמוד מדד הלמ״ס): ירידה של ₪0.30 בשנה`;
   }
   if (series === "tone") {
-    return "כל 348 הבקבוקים בצביעה לפי טון הביקורת של שגיא כהן";
+    return "כל 348 הבקבוקים בצביעה לפי סנטימנט הביקורת של שגיא כהן";
   }
   if (step === "all") {
     return "כל 348 הבקבוקים המאומתים (2012 עד 2026) והקונצנזוס על ₪28";
@@ -710,7 +710,7 @@ function renderInspector(idx: number | null): void {
   const headline = cleanHeadline(r.meta?.title);
   const realNote = p.real != null ? ` (בשקלי ${analysis?.cpi.base_year ?? 2025}: ${shekel(p.real)})` : "";
   host.innerHTML = `<div class="inspector-main">
-      <span class="inspector-title">${esc(placeName(r))} · ${esc(cityHeOf(r))} · ${esc(formatDateHe(r.date))} · ${esc(shekel(p.nominal))}${esc(realNote)} · טון: ${esc(toneHe(r.sent))}</span>
+      <span class="inspector-title">${esc(placeName(r))} · ${esc(cityHeOf(r))} · ${esc(formatDateHe(r.date))} · ${esc(shekel(p.nominal))}${esc(realNote)} · סנטימנט: ${esc(toneHe(r.sent))}</span>
       ${headline ? `<span class="inspector-headline">״${esc(headline)}״</span>` : ""}
     </div>
     <div class="inspector-links">
@@ -788,7 +788,7 @@ function renderTrend(): void {
   controls.innerHTML = `<div class="seg" role="radiogroup" aria-label="תצוגת הגרף">
     <label><input type="radio" name="series" value="nominal" ${state.series === "nominal" ? "checked" : ""}/> מחיר בתפריט</label>
     <label><input type="radio" name="series" value="real" ${state.series === "real" ? "checked" : ""}/> שקלי ${esc(String(base))}</label>
-    <label><input type="radio" name="series" value="tone" ${state.series === "tone" ? "checked" : ""}/> לפי טון</label>
+    <label><input type="radio" name="series" value="tone" ${state.series === "tone" ? "checked" : ""}/> לפי סנטימנט</label>
   </div>`;
 
   controls.querySelectorAll<HTMLInputElement>('input[name="series"]').forEach((input) => {
@@ -1761,7 +1761,7 @@ function renderLedger(): void {
             <th aria-sort="${ariaSort("date")}"><button class="sort" data-sort="date" type="button">תאריך</button></th>
             <th aria-sort="${ariaSort("loc")}"><button class="sort" data-sort="loc" type="button">עיר</button></th>
             <th aria-sort="${ariaSort("price")}"><button class="sort" data-sort="price" type="button">מוגז גדול</button></th>
-            <th aria-sort="${ariaSort("sent")}"><button class="sort" data-sort="sent" type="button">טון</button></th>
+            <th aria-sort="${ariaSort("sent")}"><button class="sort" data-sort="sent" type="button">סנטימנט</button></th>
             <th>פעולות</th>
           </tr>
         </thead>
