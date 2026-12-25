@@ -1277,26 +1277,146 @@ footer {
   border: 0;
 }
 
+/* Mobile Chapter Header (hidden on desktop where side-by-side step cards show full narrative) */
+.mobile-chapter {
+  display: none;
+}
+
+.mobile-progress {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 0.35rem;
+  margin-block-end: 0.45rem;
+}
+
+.m-seg {
+  position: relative;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-block-size: 24px;
+  cursor: pointer;
+}
+
+.m-seg::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 50%;
+  height: 3px;
+  transform: translateY(-50%);
+  background: rgba(184, 205, 224, 0.24);
+  transition: background-color 200ms var(--ease);
+}
+
+.m-seg.is-done::after {
+  background: rgba(56, 182, 245, 0.52);
+}
+
+.m-seg.is-active::after {
+  background: var(--accent);
+}
+
+.mobile-chapter-copy {
+  min-height: 7.4rem;
+  transition: opacity 180ms var(--ease), transform 180ms var(--ease);
+}
+
+.mobile-chapter-copy.is-swapping {
+  opacity: 0.2;
+  transform: translateY(4px);
+}
+
+.mobile-chapter-title {
+  margin: 0 0 0.3rem;
+  font-family: var(--font-display);
+  font-size: var(--text-body);
+  font-weight: 900;
+  color: var(--foam-text);
+  line-height: 1.25;
+}
+
+.mobile-chapter-sub {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted-deep);
+  line-height: 1.5;
+}
+
+.mobile-chapter-sub strong {
+  color: var(--foam-text);
+}
+
 /* Responsive */
 @media (max-width: 960px) {
+  .mobile-chapter {
+    display: block;
+    margin-block-end: 0.65rem;
+  }
+
+  .stage-caption {
+    display: none;
+  }
+
+  .stage-head {
+    margin-block-end: 0.55rem;
+    justify-content: flex-start;
+  }
+
   .scrolly {
+    display: grid;
     grid-template-columns: 1fr;
-    grid-template-areas:
-      "graphic"
-      "steps";
-    gap: 1.5rem;
+    grid-template-areas: none;
+    gap: 0;
+    margin-block-start: 1.5rem;
+    position: relative;
   }
 
   .scrolly-graphic {
-    position: relative;
-    inset-block-start: auto;
-    padding: 1rem 0.9rem;
+    grid-area: auto;
+    grid-row: 1;
+    grid-column: 1;
+    align-self: start;
+    position: sticky;
+    inset-block-start: 3.45rem;
+    z-index: 5;
+    padding: 0.75rem 0.85rem 0.8rem;
   }
 
-  .step {
-    min-height: auto;
-    opacity: 1;
-    padding: 1.15rem 1.15rem 1.15rem 1rem;
+  .scrolly-steps {
+    grid-area: auto;
+    grid-row: 1;
+    grid-column: 1;
+    z-index: 1;
+    gap: 0;
+    padding-block-end: 0;
+    pointer-events: none;
+  }
+
+  .scrolly-steps .step {
+    min-height: 58vh;
+    height: 58vh;
+    min-height: 58svh;
+    height: 58svh;
+    opacity: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    pointer-events: none;
+    overflow: hidden;
+  }
+
+  .scrolly-steps .step:last-child {
+    min-height: 88vh;
+    height: 88vh;
+    min-height: 88svh;
+    height: 88svh;
+  }
+
+  .chart-inspector {
+    margin-block-start: 0.6rem;
+    padding-block-start: 0.6rem;
+    min-height: 3.4rem;
   }
 
   .receipt-workbench {
@@ -1372,7 +1492,32 @@ footer {
   .wrap.wide,
   .wrap.narrow,
   .cities-layout {
-    width: calc(100% - 2rem);
+    width: calc(100% - 1.8rem);
+  }
+
+  .band-dark {
+    padding: 4rem 0 3.75rem;
+  }
+
+  .band-light,
+  .band-tint {
+    padding: 3.75rem 0;
+  }
+
+  #trend-controls {
+    width: 100%;
+  }
+
+  .seg {
+    width: 100%;
+  }
+
+  .seg label {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 0.45rem 0.35rem;
+    font-size: 0.8125rem;
+    white-space: nowrap;
   }
 
   .figures {
@@ -1391,6 +1536,10 @@ footer {
 
   .paper-receipt {
     padding: 1.3rem 1.15rem;
+  }
+
+  .receipt-actions .cta {
+    width: 100%;
   }
 
   .barrow {
@@ -1427,6 +1576,8 @@ footer {
   header,
   .cta,
   .step,
+  .mobile-chapter-copy,
+  .m-seg::after,
   .receipt-meter-fill,
   .chart-dot {
     transition: none;

@@ -510,6 +510,36 @@ function dotColor(point: ChartPoint, step: StepKey, series: SeriesKey, isOutlier
   return "#e69d45";
 }
 
+const STEP_ORDER: StepKey[] = ["all", "nominal", "real", "outliers", "tone"];
+
+const MOBILE_CHAPTERS: Record<StepKey, { title: string; subHtml: string }> = {
+  all: {
+    title: "348 בקבוקים, קונצנזוס אחד ב־28 שקל",
+    subHtml:
+      "מ־15 שקל ב״טרנסילבניה״ ועד 45 שקל ב״לה רג׳אנס״. בין הקצוות נוצר מחיר־על ישראלי: <strong>28 שקל</strong> ב־80 ביקורות שונות.",
+  },
+  nominal: {
+    title: "המחיר בתפריט זוחל למעלה, אבל בקושי",
+    subHtml:
+      "קו המגמה הנומינלי עולה בכ־0.17 שקל בשנה בלבד (תייל־סן: 0.12 שקל). לפי הקצב הזה, תחזית 2027 היא <strong>27.2 שקל</strong>.",
+  },
+  real: {
+    title: "הטוויסט: האינפלציה בלעה יותר מפי שניים מהעלייה",
+    subHtml:
+      "מ־2014 המדד עלה ב־<strong>19.6%</strong> והמוגז רק ב־<strong>8.9%</strong> (לו היה צמוד למדד: <strong>30.8 שקל</strong>). בשקלי 2025 הוא הוזל ב־0.30 שקל לשנה.",
+  },
+  outliers: {
+    title: "שערוריות המחיר שבלטו מעל הקו",
+    subHtml:
+      "ארבעה חשבונות חרגו מעל 2.5 סטיות תקן: ״לה רג׳אנס״ (₪45), ״קציר״ (₪44), ״דון קמילו״ (₪40) ומנגד ״טרנסילבניה״ (₪15).",
+  },
+  tone: {
+    title: "מים יקרים יותר, קטילה כואבת יותר",
+    subHtml:
+      "במסעדות שנקטלו המים יקרים יותר (חציון 27 שקל לעומת 26 בחיוביות), וכמעט כל שיאי המחיר מלווים בביקורת צולפת.",
+  },
+};
+
 function drawChart(): string {
   const useReal = state.series === "real";
   const points = buildChartPoints(useReal);
@@ -517,12 +547,14 @@ function drawChart(): string {
   const trend = fitTrend(points);
   const robust = theilSen(points);
 
-  const width = 860;
-  const height = 470;
-  const padL = 58;
-  const padR = 26;
-  const padT = 44;
-  const padB = 46;
+  const compact = window.innerWidth <= 720;
+  const width = compact ? 580 : 860;
+  const height = compact ? 370 : 470;
+  const padL = compact ? 48 : 58;
+  const padR = compact ? 18 : 26;
+  const padT = compact ? 44 : 44;
+  const padB = compact ? 38 : 46;
+  const fontSize = compact ? 15 : 14;
 
   const xs = points.map((p) => p.x);
   const ys = points.map((p) => p.y);
@@ -540,33 +572,38 @@ function drawChart(): string {
   const yScale = (y: number) => padT + ((yMax - y) / (yMax - yMin)) * (height - padT - padB);
 
   const grid: string[] = [];
-  for (let y = 0; y <= yMax; y += 10) {
+  const yStep = compact ? 15 : 10;
+  for (let y = 0; y <= yMax; y += yStep) {
     const py = yScale(y);
     grid.push(
       `<line x1="${padL}" y1="${py.toFixed(1)}" x2="${width - padR}" y2="${py.toFixed(1)}" stroke="rgba(184,205,224,0.18)" stroke-width="1"/>`,
-      `<text x="${padL - 10}" y="${(py + 5).toFixed(1)}" text-anchor="end" fill="#b8cde0" font-size="14" font-family="Heebo, Arial, sans-serif">₪${y}</text>`,
+      `<text x="${padL - 8}" y="${(py + 5).toFixed(1)}" text-anchor="end" fill="#b8cde0" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">₪${y}</text>`,
     );
   }
 
-  for (let year = 2012; year <= 2027; year += 2) {
+  const yearsToDraw = compact ? [2012, 2016, 2020, 2024] : [2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026];
+  for (const year of yearsToDraw) {
     const px = xScale(year);
     grid.push(
-      `<text x="${px.toFixed(1)}" y="${height - 14}" text-anchor="middle" fill="#b8cde0" font-size="14" font-family="Heebo, Arial, sans-serif">${year}</text>`,
+      `<text x="${px.toFixed(1)}" y="${height - 12}" text-anchor="middle" fill="#b8cde0" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">${year}</text>`,
     );
   }
   const px2027 = xScale(2027);
   grid.push(
-    `<text x="${px2027.toFixed(1)}" y="${height - 14}" text-anchor="middle" fill="#38b6f5" font-size="14" font-weight="700" font-family="Heebo, Arial, sans-serif">2027</text>`,
+    `<text x="${px2027.toFixed(1)}" y="${height - 12}" text-anchor="middle" fill="#38b6f5" font-size="${fontSize}" font-weight="700" font-family="Heebo, Arial, sans-serif">2027</text>`,
   );
 
   // Reference consensus line on step "all"
   let consensus = "";
   if (state.step === "all" && state.series === "nominal") {
     const y28 = yScale(28);
+    const boxW = compact ? 248 : 256;
+    const boxY = compact ? 8 : Number((y28 - 34).toFixed(1));
+    const textY = compact ? 27 : Number((y28 - 16).toFixed(1));
     consensus =
       `<line x1="${padL}" y1="${y28.toFixed(1)}" x2="${width - padR}" y2="${y28.toFixed(1)}" stroke="#38b6f5" stroke-width="1.85" stroke-dasharray="5 5"/>` +
-      `<rect x="${width - padR - 252}" y="${(y28 - 34).toFixed(1)}" width="250" height="26" fill="#081726" fill-opacity="0.92" stroke="#38b6f5" stroke-width="1"/>` +
-      `<text x="${width - padR - 14}" y="${(y28 - 16).toFixed(1)}" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="14" font-weight="700" font-family="Heebo, Arial, sans-serif">מחיר הקונצנזוס: \u200E₪28 (80 בקבוקים)</text>`;
+      `<rect x="${width - padR - boxW}" y="${boxY}" width="${boxW}" height="28" fill="#081726" fill-opacity="0.94" stroke="#38b6f5" stroke-width="1"/>` +
+      `<text x="${width - padR - 12}" y="${textY}" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="${fontSize}" font-weight="700" font-family="Heebo, Arial, sans-serif">מחיר הקונצנזוס: \u200E₪28 (80)</text>`;
   }
 
   // Trend line + prediction band
@@ -605,17 +642,21 @@ function drawChart(): string {
       if (end2027 && (state.step === "nominal" || state.step === "real")) {
         const ex = xScale(2027);
         const ey = yScale(end2027.y);
-        const callout = useReal
-          ? `מגמה ריאלית: ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה (אינפלציה 19.6%)`
-          : `תחזית 2027: ${shekelFixed(end2027.y, 1)} (מגמה ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה)`;
-        const boxW = useReal ? 344 : 306;
+        const callout = compact
+          ? useReal
+            ? `מגמה ריאלית: ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה`
+            : `תחזית 2027: ${shekelFixed(end2027.y, 1)}`
+          : useReal
+            ? `מגמה ריאלית: ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה (אינפלציה 19.6%)`
+            : `תחזית 2027: ${shekelFixed(end2027.y, 1)} (מגמה ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה)`;
+        const boxW = compact ? (useReal ? 256 : 196) : useReal ? 344 : 306;
         const boxX = width - padR - boxW;
         const boxY = 8;
         annotation =
           `<line x1="${ex.toFixed(1)}" y1="${(boxY + 28).toFixed(1)}" x2="${ex.toFixed(1)}" y2="${(ey - 6).toFixed(1)}" stroke="#38b6f5" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.75"/>` +
           `<circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="5.5" fill="#38b6f5" stroke="#081726" stroke-width="2"/>` +
           `<rect x="${boxX}" y="${boxY}" width="${boxW}" height="28" fill="#081726" fill-opacity="0.94" stroke="#38b6f5" stroke-width="1"/>` +
-          `<text x="${width - padR - 12}" y="${boxY + 19}" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="14" font-weight="700" font-family="Heebo, Arial, sans-serif">${esc(callout)}</text>`;
+          `<text x="${width - padR - 12}" y="${boxY + 19}" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="${fontSize}" font-weight="700" font-family="Heebo, Arial, sans-serif">${esc(callout)}</text>`;
       }
     }
     if (robust && (state.step === "nominal" || state.step === "real")) {
@@ -637,7 +678,8 @@ function drawChart(): string {
       const isOutlier = trend != null && Math.abs(resid) > limit;
       const isSelected = state.selectedIdx === p.index;
       const fill = dotColor(p, state.step, state.series, isOutlier);
-      const r = isSelected ? 7.5 : isOutlier && state.step === "outliers" ? 6.5 : 4.2;
+      const baseR = compact ? 4.8 : 4.2;
+      const r = isSelected ? 7.8 : isOutlier && state.step === "outliers" ? 6.8 : baseR;
       const stroke = isSelected
         ? ` stroke="#f3f8fc" stroke-width="2.5"`
         : isOutlier
@@ -645,12 +687,12 @@ function drawChart(): string {
           : "";
       const opacity = state.step === "outliers" && !isOutlier && !isSelected ? "0.42" : "0.92";
 
-      if (state.step === "outliers" && isOutlier) {
-        const yOff = resid > 0 ? -12 : 20;
+      if (state.step === "outliers" && isOutlier && (!compact || p.y >= 40 || p.y <= 15)) {
+        const yOff = resid > 0 ? -12 : 21;
         const anchor = p.x > 2023 ? "start" : "middle";
         const shortName = placeName(p.row).split(",")[0];
         outlierLabels.push(
-          `<text x="${cx}" y="${(Number(cy) + yOff).toFixed(1)}" text-anchor="${anchor}" direction="rtl" fill="#f3f8fc" stroke="#081726" stroke-width="4" paint-order="stroke" font-size="14" font-weight="700" font-family="Heebo, Arial, sans-serif">${esc(shortName)} ${esc(shekel(p.y))}</text>`,
+          `<text x="${cx}" y="${(Number(cy) + yOff).toFixed(1)}" text-anchor="${anchor}" direction="rtl" fill="#f3f8fc" stroke="#081726" stroke-width="4.5" paint-order="stroke" font-size="${fontSize}" font-weight="700" font-family="Heebo, Arial, sans-serif">${esc(shortName)} ${esc(shekel(p.y))}</text>`,
         );
       }
 
@@ -661,16 +703,17 @@ function drawChart(): string {
 
   let legend = "";
   if (state.series === "tone" || state.step === "tone") {
+    const gap = compact ? 86 : 96;
     const items = [
       { label: "חיובית", color: "#38b6f5", x: width - padR - 4 },
-      { label: "מעורבת", color: "#e69d45", x: width - padR - 98 },
-      { label: "קטילה", color: "#f47267", x: width - padR - 192 },
+      { label: "מעורבת", color: "#e69d45", x: width - padR - gap },
+      { label: "קטילה", color: "#f47267", x: width - padR - gap * 2 },
     ];
     legend = items
       .map(
         (it) =>
           `<circle cx="${it.x}" cy="18" r="5.5" fill="${it.color}"/>` +
-          `<text x="${it.x - 11}" y="23" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="14" font-family="Heebo, Arial, sans-serif">${it.label}</text>`,
+          `<text x="${it.x - 11}" y="23" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">${it.label}</text>`,
       )
       .join("");
   }
@@ -701,7 +744,7 @@ function renderInspector(idx: number | null): void {
       host.innerHTML = `<span class="inspector-main">רחפו או לחצו על כל נקודה בגרף כדי לקרוא את פרטי הביקורת המקורית.</span>`;
       return;
     }
-    host.innerHTML = `<span class="inspector-main">רחפו או הקישו על כל נקודה בגרף כדי לראות את המסעדה, הכותרת של שגיא כהן והקישור ל״הארץ״. לדוגמה: <strong>${esc(placeName(peak.row))}</strong> (${esc(shekel(peak.nominal))}, ${esc(formatDateHe(peak.row.date))}).</span>`;
+    host.innerHTML = `<span class="inspector-main">הקישו על כל נקודה בגרף לפרטי המסעדה והקישור ל״הארץ״. לדוגמה: <strong>${esc(placeName(peak.row))}</strong> (${esc(shekel(peak.nominal))}, ${esc(formatDateHe(peak.row.date))}).</span>`;
     return;
   }
 
@@ -774,6 +817,8 @@ function renderCaveat(): void {
   host.textContent = `גילוי נאות סטטיסטי: המדד נשען על ${priced.length} מחירים מאומתים בשנים 2012 ו־2014 עד 2026 (בשנת 2013 נפתחו ארבע ביקורות אך אף אחת מהן לא נקבה במחיר הבקבוק). ${unnamed} ביקורות נוספות מזכירות מוגז גדול בלי מחיר ליחידה, מהן ${compedN} שהודפסו כ־0 שקל עם כוכבית ונספרות כהזמנה על חשבון הבית. את תחזית 2027 כדאי לקחת כספורט אינטלקטואלי, לא כהמלצת השקעה.`;
 }
 
+let manualLockScrollY: number | null = null;
+
 function renderTrend(): void {
   if (!dataset) return;
   const controls = document.querySelector("#trend-controls");
@@ -794,6 +839,7 @@ function renderTrend(): void {
   controls.querySelectorAll<HTMLInputElement>('input[name="series"]').forEach((input) => {
     input.addEventListener("change", () => {
       if (!input.checked) return;
+      manualLockScrollY = window.scrollY;
       state.series = input.value as SeriesKey;
       if (state.series === "real") state.step = "real";
       else if (state.series === "tone") state.step = "tone";
@@ -832,10 +878,39 @@ function renderTrend(): void {
   });
 }
 
+let mobileSwapTimer: number | null = null;
+
 function syncStepHighlights(): void {
   document.querySelectorAll<HTMLElement>("#scrolly-steps .step").forEach((el) => {
     el.classList.toggle("is-active", el.dataset.step === state.step);
   });
+
+  const activeIdx = STEP_ORDER.indexOf(state.step);
+  document.querySelectorAll<HTMLButtonElement>(".mobile-progress .m-seg").forEach((btn, idx) => {
+    const isActive = idx === activeIdx;
+    btn.classList.toggle("is-active", isActive);
+    btn.classList.toggle("is-done", idx < activeIdx);
+    btn.setAttribute("aria-selected", isActive ? "true" : "false");
+  });
+
+  const titleEl = document.querySelector<HTMLElement>("#mobile-step-title");
+  const subEl = document.querySelector<HTMLElement>("#mobile-step-sub");
+  const copyWrap = document.querySelector<HTMLElement>("#mobile-chapter-copy");
+  const chapter = MOBILE_CHAPTERS[state.step];
+  if (titleEl && subEl && chapter && titleEl.textContent !== chapter.title) {
+    if (copyWrap && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (mobileSwapTimer) window.clearTimeout(mobileSwapTimer);
+      copyWrap.classList.add("is-swapping");
+      mobileSwapTimer = window.setTimeout(() => {
+        titleEl.textContent = chapter.title;
+        subEl.innerHTML = chapter.subHtml;
+        copyWrap.classList.remove("is-swapping");
+      }, 90);
+    } else {
+      titleEl.textContent = chapter.title;
+      subEl.innerHTML = chapter.subHtml;
+    }
+  }
 }
 
 function activateStep(step: StepKey): void {
@@ -850,8 +925,9 @@ function activateStep(step: StepKey): void {
 }
 
 function setupScrollytelling(): void {
+  const scrollyEl = document.querySelector<HTMLElement>("#scrolly");
   const steps = Array.from(document.querySelectorAll<HTMLElement>("#scrolly-steps .step"));
-  if (!steps.length) return;
+  if (!steps.length || !scrollyEl) return;
 
   steps.forEach((stepEl) => {
     const trigger = () => {
@@ -867,6 +943,24 @@ function setupScrollytelling(): void {
     });
   });
 
+  // Mobile progress segment tabs: tap any chapter to jump smoothly and activate it
+  document.querySelectorAll<HTMLButtonElement>(".mobile-progress .m-seg").forEach((btn, idx) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.step as StepKey | undefined;
+      if (!key) return;
+      manualLockScrollY = null;
+      activateStep(key);
+      if (window.innerWidth <= 960) {
+        const rect = scrollyEl.getBoundingClientRect();
+        const scrollyTop = window.scrollY + rect.top;
+        const runway = Math.max(1, rect.height - window.innerHeight * 0.85);
+        const targetY = scrollyTop + (idx / STEP_ORDER.length) * runway + 12;
+        window.scrollTo({ top: Math.max(0, targetY - 64), behavior: "smooth" });
+      }
+    });
+  });
+
+  // Desktop (>960px): side-by-side IntersectionObserver
   const observer = new IntersectionObserver(
     (entries) => {
       if (window.innerWidth <= 960) return;
@@ -879,8 +973,47 @@ function setupScrollytelling(): void {
     },
     { rootMargin: "-25% 0px -45% 0px", threshold: [0.2, 0.5, 0.8] },
   );
-
   steps.forEach((el) => observer.observe(el));
+
+  // Mobile (<=960px): deterministic scroll-progress driver while chart stays sticky
+  let ticking = false;
+  const updateMobileStepFromScroll = () => {
+    ticking = false;
+    if (window.innerWidth > 960) return;
+    if (manualLockScrollY != null && Math.abs(window.scrollY - manualLockScrollY) < 48) {
+      return;
+    }
+    manualLockScrollY = null;
+
+    const rect = scrollyEl.getBoundingClientRect();
+    const runway = Math.max(1, rect.height - window.innerHeight * 0.85);
+    const offset = -rect.top + 64;
+    if (offset <= 0) {
+      activateStep(STEP_ORDER[0]);
+      return;
+    }
+    if (offset >= runway) {
+      activateStep(STEP_ORDER[STEP_ORDER.length - 1]);
+      return;
+    }
+    const ratio = offset / runway;
+    const idx = Math.min(STEP_ORDER.length - 1, Math.max(0, Math.floor(ratio * STEP_ORDER.length)));
+    activateStep(STEP_ORDER[idx]);
+  };
+
+  window.addEventListener(
+    "scroll",
+    () => {
+      if (window.innerWidth > 960 || ticking) return;
+      ticking = true;
+      requestAnimationFrame(updateMobileStepFromScroll);
+    },
+    { passive: true },
+  );
+
+  // Re-render SVG cleanly when crossing mobile/desktop breakpoint
+  const mq = window.matchMedia("(max-width: 720px)");
+  mq.addEventListener("change", () => renderTrend());
 }
 
 function renderYears(): void {
