@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The מוגז גדול Index — Sagi Cohen's Sparkling Water, Measured</title>
+    <meta
+      name="description"
+      content="For over a decade, Haaretz restaurant critic Sagi Cohen has closed his reviews with the price of a large sparkling water. The index gives that number the statistical seriousness it never asked for."
+    />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <a class="skip" href="#price">Skip to the price</a>
+    <header id="mast">
+      <a class="brand" href="#top"><span class="brand-en">The </span><bdi lang="he" dir="rtl">מוגז גדול</bdi><span class="brand-en"> Index</span></a>
+      <nav aria-label="Page">
+        <a href="#price">Price</a>
+        <a href="#verdicts">Tone</a>
+        <a href="#cities">Cities</a>
+        <a href="#ledger">Ledger</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" id="top">
+        <img class="hero-photo" src="/hero-sparkling.jpg" alt="" />
+        <div class="hero-copy">
+          <h1><bdi lang="he" dir="rtl">מוגז גדול</bdi></h1>
+          <p>The Large Sparkling Water Index</p>
+          <a class="cta" href="#price">Read the index</a>
+        </div>
+      </section>
+
+      <section class="band-light" id="lede">
+        <div class="wrap narrow">
+          <p>
+            For over a decade, Haaretz restaurant critic <b>Sagi Cohen</b> has closed his reviews the same deadpan way: the exact price, in shekels, of the <bdi lang="he" dir="rtl"><b>מוגז גדול</b></bdi> — the large sparkling water — that arrived at his table. No tasting notes. No commentary. Just the number. We collected every instance we could find and gave it the statistical seriousness it never asked for.
+          </p>
+          <p id="lede-note">Reading the public record.</p>
+        </div>
+      </section>
+
+      <section class="band-dark" id="price">
+        <div class="wrap">
+          <h2>Is the water getting more expensive?</h2>
+          <p id="price-intro">Reading the public record.</p>
+          <div id="trend-controls"></div>
+          <div id="trend-chart" class="chart-frame"></div>
+          <div id="statgrid"></div>
+          <p id="caveat"></p>
+          <p id="years-note"></p>
+          <div id="years-table"></div>
+        </div>
+      </section>
+
+      <section class="band-light" id="verdicts">
+        <div class="wrap">
+          <h2>How were the restaurants, though?</h2>
+          <p>
+            The water is the constant; the food is the variable. The bars are an approximate reading of the headline and subtitle, not a verdict the critic wrote down. That reading is thinnest from 2014 to 2016. The incidents are the bills that mention the bottle and still do not price one.
+          </p>
+          <div id="bars"></div>
+          <div id="cases"></div>
+        </div>
+      </section>
+
+      <section class="band-light" id="cities">
+        <div class="cities-layout">
+          <figure>
+            <img
+              src="/glass-portrait.jpg"
+              alt="A close tumbler of sparkling water, condensation on the glass, fine bubbles rising in cool teal light with a warm glint on the rim."
+            />
+          </figure>
+          <div>
+            <h2>Where the water flows</h2>
+            <div id="cities-root"><p>Reading the public record.</p></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band-light" id="ledger">
+        <div class="wrap wide">
+          <h2>All <span id="nrows">the</span> records</h2>
+          <p>
+            The index is every review that names the bottle. Click a column header to sort. A shekel figure is a price for one bottle. “comped” means the bill printed 0 with an asterisk. “no unit price” means the bottle is mentioned and not priced per bottle. “All reviews” is the rest of the crawl, paged so the table stays quick. Tone is an approximate reading of the headline and subtitle, not a verdict the critic wrote down.
+          </p>
+          <div id="ledger-root"><p>Reading the public record.</p></div>
+        </div>
+      </section>
+
+      <section class="band-dark" id="method">
+        <div class="wrap narrow" id="method-root">
+          <h2>Methodology &amp; provenance</h2>
+          <p>Reading the public record.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <p class="sig">Built with affection for <bdi lang="he" dir="rtl">שגיא כהן</bdi> and his unwavering order.</p>
+    </footer>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
