@@ -1122,8 +1122,15 @@ function wrapCanvasText(
   return curY;
 }
 
-async function downloadReceiptPng(): Promise<void> {
-  if ("fonts" in document) {
+type GeneratedReceiptPng = {
+  blob: Blob;
+  file: File;
+  filename: string;
+  ev: ReceiptEval;
+};
+
+async function renderReceiptPng(): Promise<GeneratedReceiptPng | null> {
+  if ("fonts" in document && document.fonts.status !== "loaded") {
     await document.fonts.ready;
   }
   const ev = computeReceipt();
@@ -1131,7 +1138,7 @@ async function downloadReceiptPng(): Promise<void> {
   canvas.width = 1080;
   canvas.height = 1350;
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx) return null;
 
   // Deep Haaretz midnight navy backdrop
   const grad = ctx.createLinearGradient(0, 0, 1080, 1350);
@@ -1287,10 +1294,102 @@ async function downloadReceiptPng(): Promise<void> {
   ctx.textAlign = "center";
   ctx.fillText("avielmak.github.io/MugazGadol", 540, 1265);
 
+  const blob = await new Promise<Blob | null>((resolve) => {
+    canvas.toBlob((result) => resolve(result), "image/png");
+  });
+  if (!blob) return null;
+
+  const filename = `mugaz-gadol-${ev.price}nis.png`;
+  const file = new File([blob], filename, { type: "image/png" });
+  return { blob, file, filename, ev };
+}
+
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-  link.download = `mugaz-gadol-${ev.price}nis.png`;
-  link.href = canvas.toDataURL("image/png");
+  link.download = filename;
+  link.href = url;
   link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+let shareStatusTimer: number | null = null;
+
+function setShareStatus(message: string): void {
+  const el = document.querySelector<HTMLElement>("#share-status");
+  if (!el) return;
+  if (shareStatusTimer) window.clearTimeout(shareStatusTimer);
+  el.textContent = message;
+  shareStatusTimer = window.setTimeout(() => {
+    el.textContent = "";
+  }, 6000);
+}
+
+async function downloadReceiptPng(): Promise<void> {
+  const generated = await renderReceiptPng();
+  if (!generated) return;
+  triggerBlobDownload(generated.blob, generated.filename);
+  setShareStatus("כרטיס ה־PNG הורד למכשיר.");
+}
+
+async function shareReceiptToWhatsApp(): Promise<void> {
+  const generated = await renderReceiptPng();
+  if (!generated) return;
+  const shareText = document.querySelector("#receipt-share-text")?.textContent?.trim() ?? "";
+
+  // Mobile & browsers with Web Share API Level 2 (files): share the actual PNG image directly to WhatsApp
+  if (typeof navigator.share === "function" && typeof navigator.canShare === "function") {
+    const withText: ShareData = {
+      files: [generated.file],
+      title: `מדד המוגז הגדול | ${generated.ev.place}`,
+      text: shareText,
+    };
+    const fileOnly: ShareData = { files: [generated.file] };
+
+    if (navigator.canShare(withText) || navigator.canShare(fileOnly)) {
+      try {
+        await navigator.share(navigator.canShare(withText) ? withText : fileOnly);
+        setShareStatus("תמונת ה־PNG נשלחה לשיתוף.");
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        // Some mobile browsers reject combining files + text; retry with the PNG file alone
+        if (navigator.canShare(fileOnly)) {
+          try {
+            await navigator.share(fileOnly);
+            setShareStatus("תמונת ה־PNG נשלחה לשיתוף.");
+            return;
+          } catch (retryErr) {
+            if (retryErr instanceof DOMException && retryErr.name === "AbortError") return;
+          }
+        }
+      }
+    }
+  }
+
+  // Desktop fallback: copy the PNG image to clipboard (or download it) and open WhatsApp Web
+  let copiedImage = false;
+  if (typeof ClipboardItem !== "undefined" && navigator.clipboard?.write) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": generated.blob })]);
+      copiedImage = true;
+    } catch {
+      copiedImage = false;
+    }
+  }
+
+  if (!copiedImage) {
+    triggerBlobDownload(generated.blob, generated.filename);
+  }
+
+  const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(shareText)}`;
+  window.open(waUrl, "_blank", "noopener,noreferrer");
+
+  setShareStatus(
+    copiedImage
+      ? "תמונת ה־PNG הועתקה ללוח ווואטסאפ נפתח. הדביקו (Ctrl+V / Cmd+V) לשליחת התמונה."
+      : "תמונת ה־PNG הורדה ווואטסאפ נפתח. צרפו את הקובץ לצ׳אט.",
+  );
 }
 
 /* Copy Button (Modern Web Guidance: Invoker Commands + fallback + role="status") */
@@ -1377,22 +1476,13 @@ function setupCopyAndShare(): void {
     });
   }
 
+  document.querySelector("#btn-share-whatsapp")?.addEventListener("click", () => {
+    void shareReceiptToWhatsApp();
+  });
+
   document.querySelector("#btn-download-card")?.addEventListener("click", () => {
     void downloadReceiptPng();
   });
-
-  const shareBtn = document.querySelector<HTMLButtonElement>("#btn-native-share");
-  if (shareBtn && typeof navigator.share === "function") {
-    shareBtn.hidden = false;
-    shareBtn.addEventListener("click", () => {
-      const text = document.querySelector("#receipt-share-text")?.textContent?.trim() ?? "";
-      void navigator.share({
-        title: "מדד המוגז הגדול",
-        text,
-        url: window.location.href,
-      }).catch(() => {});
-    });
-  }
 }
 
 function setupCalculator(): void {

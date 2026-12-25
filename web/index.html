@@ -245,7 +245,8 @@
               </div>
 
               <div class="receipt-actions">
-                <button type="button" class="cta" id="btn-download-card">הורדת כרטיס לסטורי (PNG)</button>
+                <button type="button" class="cta" id="btn-share-whatsapp">שיתוף כרטיס לוואטסאפ</button>
+                <button type="button" class="text-action" id="btn-download-card">הורדת PNG</button>
                 <span class="copy">
                   <button
                     type="button"
@@ -254,12 +255,12 @@
                     commandfor="receipt-share-text"
                     id="btn-copy-verdict"
                   >
-                    העתקת פסק הדין לוואטסאפ
+                    העתקת טקסט
                   </button>
                   <span class="tip" role="status"></span>
                 </span>
-                <button type="button" class="text-action" id="btn-native-share" hidden>שיתוף ישיר</button>
               </div>
+              <p class="share-status" id="share-status" role="status"></p>
               <pre id="receipt-share-text" class="sr-only"></pre>
             </div>
           </div>
