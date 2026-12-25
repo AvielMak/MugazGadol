@@ -852,6 +852,7 @@ function renderTrend(): void {
   chart.innerHTML = drawChart();
   stats.innerHTML = renderStatGrid();
   renderCaveat();
+  renderYears();
   renderInspector(state.selectedIdx);
 
   chart.querySelectorAll<SVGCircleElement>(".chart-dot").forEach((dot) => {
@@ -1016,23 +1017,39 @@ function setupScrollytelling(): void {
   mq.addEventListener("change", () => renderTrend());
 }
 
+function meanCi95(values: number[]): { mean: number; low: number; high: number } | null {
+  const n = values.length;
+  if (n < 2) return null;
+  const mean = values.reduce((s, v) => s + v, 0) / n;
+  const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1);
+  const se = Math.sqrt(variance / n);
+  const pad = tCrit95(n - 1) * se;
+  return { mean, low: mean - pad, high: mean + pad };
+}
+
 function renderYears(): void {
   if (!dataset) return;
   const host = document.querySelector("#years-table");
   const note = document.querySelector("#years-note");
   if (!host || !note) return;
 
+  const useReal = state.series === "real";
+  const base = analysis?.cpi.base_year ?? 2025;
   const byYear = new Map<number, { n: number; prices: number[] }>();
   for (const row of dataset.records) {
     if (!row.date) continue;
     const year = Number(row.date.slice(0, 4));
     const bucket = byYear.get(year) ?? { n: 0, prices: [] };
     bucket.n += 1;
-    if (row.price != null) bucket.prices.push(row.price);
+    if (row.price != null) {
+      const val = useReal ? realShekels(row.price, row.date) : row.price;
+      if (val != null) bucket.prices.push(val);
+    }
     byYear.set(year, bucket);
   }
   const years = [...byYear.keys()].sort((a, b) => b - a);
-  note.textContent = `החציונים והממוצעים מחושבים רק מביקורות שבהן נרשם מחיר מאומת לבקבוק אחד. ב־2013 לא צוין מחיר בארבע הביקורות שנבדקו.`;
+  const unitNote = useReal ? `מוצג בשקלי ${base} (צמוד מדד הלמ״ס). ` : "";
+  note.textContent = `${unitNote}החציונים, הממוצעים ורווחי הסמך (95% CI לפי התפלגות t עם n−1 דרגות חופש) מחושבים רק מביקורות עם מחיר מאומת לבקבוק אחד. ב־2013 לא צוין מחיר בארבע הביקורות שנבדקו.`;
 
   const rows = years
     .map((year) => {
@@ -1040,19 +1057,22 @@ function renderYears(): void {
       const prices = b?.prices ?? [];
       const med = prices.length ? shekel(medianOf(prices)) : "אין";
       const mean = prices.length ? shekel(prices.reduce((s, v) => s + v, 0) / prices.length) : "אין";
+      const ci = meanCi95(prices);
+      const ciText = ci ? `${shekelFixed(ci.low, 1)} עד ${shekelFixed(ci.high, 1)}` : "אין";
       return `<tr>
         <td class="num">${year}</td>
         <td class="num">${b?.n ?? 0}</td>
         <td class="num">${prices.length}</td>
         <td class="num">${esc(med)}</td>
         <td class="num">${esc(mean)}</td>
+        <td class="num">${esc(ciText)}</td>
       </tr>`;
     })
     .join("");
 
   host.innerHTML = `<table class="year-table">
-    <caption class="sr-only">ביקורות ומחירי מוגז גדול לפי שנה</caption>
-    <thead><tr><th>שנה</th><th>ביקורות</th><th>עם מחיר מאומת</th><th>חציון</th><th>ממוצע</th></tr></thead>
+    <caption class="sr-only">ביקורות, מחירי מוגז גדול ורווחי סמך 95% לפי שנה</caption>
+    <thead><tr><th>שנה</th><th>ביקורות</th><th>עם מחיר מאומת</th><th>חציון</th><th>ממוצע</th><th>רווח סמך 95% (CI)</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
 }
