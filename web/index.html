@@ -1,113 +1,322 @@
 <!doctype html>
-<html lang="en">
+<html lang="he" dir="rtl">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>The מוגז גדול Index — Sagi Cohen's Sparkling Water, Measured</title>
+    <title>מדד המוגז הגדול | עשור וחצי של שגיא כהן ב״הארץ״</title>
     <meta
       name="description"
-      content="For over a decade, Haaretz restaurant critic Sagi Cohen has closed his reviews with the price of a large sparkling water. The index gives that number the statistical seriousness it never asked for."
+      content="1,301 ביקורות מסעדות ב״הארץ״, 348 מחירי מוגז גדול מאומתים ותגלית אחת מפתיעה על יוקר המחיה בישראל. מחווה מבוססת נתונים להזמנה הקבועה של שגיא כהן."
     />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="he_IL" />
+    <meta property="og:title" content="מדד המוגז הגדול: כמה באמת התייקרו המים של שגיא כהן?" />
+    <meta
+      property="og:description"
+      content="בדקנו 1,301 ביקורות מסעדות ב״הארץ״ ו־348 בקבוקי מוגז גדול מאז 2012. התוצאה בשקלי 2025 תפתיע גם אתכם, כולל מחשבון חשבון לשיתוף."
+    />
+    <meta property="og:image" content="https://avielmak.github.io/MugazGadol/hero-sparkling.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="מדד המוגז הגדול | עשור וחצי של שגיא כהן ב״הארץ״" />
+    <meta
+      name="twitter:description"
+      content="1,301 ביקורות, 348 בקבוקים מאומתים ומדד אחד שמוכיח שהמוגז הגדול דווקא הוזל ריאלית."
+    />
+    <meta name="twitter:image" content="https://avielmak.github.io/MugazGadol/hero-sparkling.jpg" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Frank+Ruhl+Libre:wght@500;700;900&family=Heebo:wght@400;500;700;800&display=swap"
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <a class="skip" href="#price">Skip to the price</a>
+    <div class="scroll-progress" id="scroll-progress" aria-hidden="true"></div>
+    <a class="skip" href="#story">דלגו אל מדד המחירים</a>
+
     <header id="mast">
-      <a class="brand" href="#top"><span class="brand-en">The </span><bdi lang="he" dir="rtl">מוגז גדול</bdi><span class="brand-en"> Index</span></a>
-      <nav aria-label="Page">
-        <a href="#price">Price</a>
-        <a href="#verdicts">Tone</a>
-        <a href="#cities">Cities</a>
-        <a href="#ledger">Ledger</a>
+      <a class="brand" href="#top">מדד המוגז הגדול</a>
+      <nav aria-label="ניווט בעמוד">
+        <a href="#story">הסיפור</a>
+        <a href="#receipt">המחשבון</a>
+        <a href="#verdicts">תקריות</a>
+        <a href="#ledger">הארכיון</a>
       </nav>
     </header>
 
     <main>
       <section class="hero" id="top">
-        <img class="hero-photo" src="/hero-sparkling.jpg" alt="" />
+        <img class="hero-photo" src="/hero-sparkling.jpg" alt="" fetchpriority="high" />
+        <div class="hero-bubbles" aria-hidden="true"></div>
         <div class="hero-copy">
-          <h1><bdi lang="he" dir="rtl">מוגז גדול</bdi></h1>
-          <p>The Large Sparkling Water Index</p>
-          <a class="cta" href="#price">Read the index</a>
+          <h1>מוגז גדול</h1>
+          <p class="hero-lead">
+            1,301 ביקורות ב״הארץ״, 348 בקבוקים מדודים ותגלית מפתיעה על יוקר המחיה, על שם ההזמנה הקבועה של שגיא כהן.
+          </p>
+          <a class="cta" href="#story">לצלילה במדד</a>
         </div>
       </section>
 
       <section class="band-light" id="lede">
         <div class="wrap narrow">
+          <h2>העוגן היחיד במסעדנות הישראלית</h2>
           <p>
-            For over a decade, Haaretz restaurant critic <b>Sagi Cohen</b> has closed his reviews the same deadpan way: the exact price, in shekels, of the <bdi lang="he" dir="rtl"><b>מוגז גדול</b></bdi> — the large sparkling water — that arrived at his table. No tasting notes. No commentary. Just the number. We collected every instance we could find and gave it the statistical seriousness it never asked for.
+            במשך יותר מעשור, מבקר המסעדות של ״הארץ״ <strong>שגיא כהן</strong> חותם את טוריו באותה שורה לקונית בתחתית החשבון: מחיר מדויק בשקלים של בקבוק <strong>מוגז גדול</strong> שהגיע אל השולחן. בלי פיוטים על גודל הבועות, בלי התפייטות על מינרלים. רק המספר. אספנו כל הופעה מאומתת בארכיון והענקנו לבקבוק הזה את הרצינות הסטטיסטית שמעולם לא ביקש.
           </p>
-          <p id="lede-note">Reading the public record.</p>
+          <p id="lede-note" class="lede-summary">קוראים את הארכיון הציבורי...</p>
         </div>
       </section>
 
-      <section class="band-dark" id="price">
-        <div class="wrap">
-          <h2>Is the water getting more expensive?</h2>
-          <p id="price-intro">Reading the public record.</p>
-          <div id="trend-controls"></div>
-          <div id="trend-chart" class="chart-frame"></div>
+      <section class="band-dark" id="story">
+        <div class="wrap wide">
+          <h2>האם המים באמת התייקרו?</h2>
+          <p id="story-intro" class="prose">
+            גללו לאורך המסע מ־2012 ועד 2026 כדי לראות איך מתנהג המוצר הכי עקבי בתפריט הישראלי, ומה קורה כשמשווים אותו למדד המחירים לצרכן של הלמ״ס. אפשר לרחף או להקיש על כל נקודה בגרף כדי לפתוח את הביקורת המקורית.
+          </p>
+
+          <div class="scrolly" id="scrolly">
+            <div class="scrolly-graphic">
+              <div class="stage-head">
+                <div class="stage-caption" id="stage-caption">כל 348 הבקבוקים המאומתים בארכיון, 2012 עד 2026</div>
+                <div id="trend-controls"></div>
+              </div>
+              <div id="trend-chart" class="chart-frame"></div>
+              <div id="chart-inspector" class="chart-inspector" aria-live="polite"></div>
+            </div>
+
+            <div class="scrolly-steps" id="scrolly-steps">
+              <article class="step is-active" data-step="all" tabindex="0">
+                <h3>348 בקבוקים, קונצנזוס אחד ב־28 שקל</h3>
+                <p>
+                  מ־15 שקל ב״טרנסילבניה״ ועד 45 שקל ב״לה רג׳אנס״ שבמלון המלך דוד. בין הקצוות האלה נוצר מחיר־על ישראלי בלתי רשמי: <strong>28 שקל</strong>, שהופיע ב־80 ביקורות שונות, כמעט רבע מכלל המדד.
+                </p>
+              </article>
+
+              <article class="step" data-step="nominal" tabindex="0">
+                <h3>המחיר בתפריט זוחל למעלה, אבל בקושי</h3>
+                <p>
+                  קו הרגרסיה הלינארית על המחיר הנומינלי מטפס בכ־0.17 שקל בשנה בלבד (וקו תייל־סן, שאדיש לחשבונות קיצוניים, בכ־0.12 שקל בשנה). לפי הקצב הזה, תחזית 2027 עומדת על <strong>27.2 שקל</strong> לבקבוק.
+                </p>
+              </article>
+
+              <article class="step" data-step="real" tabindex="0">
+                <h3>הטוויסט: האינפלציה בלעה יותר מפי שניים מהעלייה</h3>
+                <p>
+                  מ־2014 ועד 2026 מדד המחירים לצרכן זינק ב־<strong>19.6%</strong>, בעוד המוגז הגדול עלה בתפריט רק ב־<strong>8.9%</strong>. לו היה רק צמוד לאינפלציה, בקבוק מ־2014 היה עולה היום <strong>30.8 שקל</strong>. בשקלי 2025, המים דווקא הוזלו ב־<strong>0.30 שקל בשנה</strong> (p &lt; 0.001).
+                </p>
+              </article>
+
+              <article class="step" data-step="outliers" tabindex="0">
+                <h3>שערוריות המחיר שבלטו מעל הקו</h3>
+                <p>
+                  ארבעה חשבונות חרגו ביותר מ־2.5 סטיות תקן מהמגמה: ״לה רג׳אנס״ (45 שקל, 2016), ״קציר״ (44 שקל, 2025), ״דון קמילו״ במלון ג׳אפה (40 שקל, 2018) ובקצה ההפוך ״טרנסילבניה״ (15 שקל, 2019).
+                </p>
+              </article>
+
+              <article class="step" data-step="tone" tabindex="0">
+                <h3>מים יקרים יותר, קטילה כואבת יותר</h3>
+                <p>
+                  צביעת הנקודות לפי טון הביקורת חושפת דפוס מעורר חשד: במסעדות שנקטלו הממוצע והחציון גבוהים יותר (חציון 27 שקל לעומת 26 בביקורות חיוביות), וכמעט כל שיאי המחיר מלווים בכותרת צולפת במיוחד.
+                </p>
+              </article>
+            </div>
+          </div>
+
           <div id="statgrid"></div>
-          <p id="caveat"></p>
-          <p id="years-note"></p>
-          <div id="years-table"></div>
+          <p id="caveat" class="caveat"></p>
+
+          <details class="years-disclosure">
+            <summary>טבלת הנתונים המלאה לפי שנה (2005 עד 2026)</summary>
+            <p id="years-note" class="years-note"></p>
+            <div id="years-table"></div>
+          </details>
         </div>
       </section>
 
-      <section class="band-light" id="verdicts">
-        <div class="wrap">
-          <h2>How were the restaurants, though?</h2>
-          <p>
-            The water is the constant; the food is the variable. The bars are an approximate reading of the headline and subtitle, not a verdict the critic wrote down. That reading is thinnest from 2014 to 2016. The incidents are the bills that mention the bottle and still do not price one.
+      <section class="band-light" id="receipt">
+        <div class="wrap wide">
+          <h2>כמה שילמתם על המוגז הגדול שלכם?</h2>
+          <p class="prose">
+            אכלתם במסעדה השבוע וראיתם שורה מפתיעה בחשבון? הזינו את המחיר ובדקו איפה הוא ממוקם מול כל 348 הבקבוקים של שגיא כהן, קבלו פסק דין בסגנון ״גלריה״ והורידו כרטיס מוכן לסטורי או לוואטסאפ.
           </p>
-          <div id="bars"></div>
-          <div id="cases"></div>
+
+          <div class="receipt-workbench">
+            <form class="receipt-form" id="receipt-form" novalidate>
+              <div class="field">
+                <label for="calc-place">שם המסעדה</label>
+                <input
+                  id="calc-place"
+                  type="text"
+                  maxlength="42"
+                  placeholder="למשל: אברקסס צפון, קפה אירופה, או הביסטרו שליד הבית"
+                  value="הביסטרו של שישי בערב"
+                />
+              </div>
+
+              <div class="field">
+                <div class="field-row">
+                  <label for="calc-price">מחיר המוגז הגדול ששילמתם</label>
+                  <output for="calc-price" id="calc-price-out" class="price-readout num">₪32</output>
+                </div>
+                <input id="calc-price" type="range" min="12" max="55" step="1" value="32" />
+                <div class="range-ticks num" aria-hidden="true">
+                  <span>₪12</span>
+                  <span>₪26 חציון</span>
+                  <span>₪38</span>
+                  <span>₪55</span>
+                </div>
+              </div>
+
+              <div class="field-grid">
+                <div class="field">
+                  <label for="calc-city">עיר</label>
+                  <select id="calc-city">
+                    <option value="תל אביב" selected>תל אביב</option>
+                    <option value="ירושלים">ירושלים</option>
+                    <option value="חיפה">חיפה</option>
+                    <option value="יפו">יפו</option>
+                    <option value="הרצליה">הרצליה</option>
+                    <option value="אחר">מקום אחר בארץ</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="calc-year">שנת הביקור</label>
+                  <select id="calc-year">
+                    <option value="2026" selected>2026</option>
+                    <option value="2025">2025</option>
+                    <option value="2024">2024</option>
+                    <option value="2022">2022</option>
+                    <option value="2019">2019</option>
+                    <option value="2016">2016</option>
+                    <option value="2014">2014</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="field">
+                <label for="calc-preset">או השוו מול מקרה מפורסם מהארכיון</label>
+                <select id="calc-preset">
+                  <option value="">בחרו מקרה להשוואה...</option>
+                  <option value="טרנסילבניה|15|אחר|2019">טרנסילבניה (2019), הזול ביותר: ₪15</option>
+                  <option value="לילה|24|תל אביב|2026">לילה (דצמבר 2026), האחרון במדד: ₪24</option>
+                  <option value="מיסטר צ'או|28|תל אביב|2026">מיסטר צ'או (2026), הקונצנזוס הישראלי: ₪28</option>
+                  <option value="מיליה|38|ירושלים|2026">מיליה (נובמבר 2026), פסגת ירושלים החדשה: ₪38</option>
+                  <option value="קציר|44|תל אביב|2025">קציר (2025), השיא המודרני: ₪44</option>
+                  <option value="לה רג'אנס|45|ירושלים|2016">לה רג'אנס (2016), השיא של כל הזמנים: ₪45</option>
+                </select>
+              </div>
+            </form>
+
+            <div class="receipt-output">
+              <div class="paper-receipt" id="receipt-card">
+                <div class="receipt-top">
+                  <span class="receipt-brand">החשבון | מדד המוגז הגדול</span>
+                  <span class="receipt-meta num" id="rc-meta">תל אביב, 2026</span>
+                </div>
+                <div class="receipt-place" id="rc-place">הביסטרו של שישי בערב</div>
+                <div class="receipt-line">
+                  <span>מוגז גדול (בקבוק אחד)</span>
+                  <strong class="num" id="rc-price">₪32</strong>
+                </div>
+                <div class="receipt-meter">
+                  <div class="receipt-meter-track" aria-hidden="true">
+                    <span class="receipt-meter-fill" id="rc-meter-fill"></span>
+                  </div>
+                  <p class="receipt-percentile" id="rc-percentile">טוען חישוב...</p>
+                </div>
+                <dl class="receipt-facts">
+                  <div>
+                    <dt>פער מחציון המדד (₪26)</dt>
+                    <dd class="num" id="rc-diff">+₪6</dd>
+                  </div>
+                  <div>
+                    <dt>שווי ריאלי בשקלי 2014</dt>
+                    <dd class="num" id="rc-real2014">₪26.4</dd>
+                  </div>
+                  <div>
+                    <dt>תאום מהארכיון</dt>
+                    <dd id="rc-twin">טוען...</dd>
+                  </div>
+                </dl>
+                <p class="receipt-verdict" id="rc-verdict">מחשב פסק דין...</p>
+                <p class="receipt-footer">מבוסס על 348 בקבוקים מאומתים בביקורות שגיא כהן ב״הארץ״</p>
+              </div>
+
+              <div class="receipt-actions">
+                <button type="button" class="cta" id="btn-download-card">הורדת כרטיס לסטורי (PNG)</button>
+                <span class="copy">
+                  <button
+                    type="button"
+                    class="text-action"
+                    command="--copy"
+                    commandfor="receipt-share-text"
+                    id="btn-copy-verdict"
+                  >
+                    העתקת פסק הדין לוואטסאפ
+                  </button>
+                  <span class="tip" role="status"></span>
+                </span>
+                <button type="button" class="text-action" id="btn-native-share" hidden>שיתוף ישיר</button>
+              </div>
+              <pre id="receipt-share-text" class="sr-only"></pre>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band-tint" id="verdicts">
+        <div class="wrap">
+          <h2>המים קבועים, האוכל משתנה</h2>
+          <p class="prose">
+            הטון של כל ביקורת הוא קריאה משוערת של הכותרת וכותרת המשנה, לא ציון רשמי שהמבקר העניק. לצד התפלגות הביקורות ריכזנו את כל המקרים החריגים בארכיון: החשבונות שהזכירו את הבקבוק ובכל זאת סירבו להצמיד לו מחיר רגיל.
+          </p>
+          <div id="bars" class="tone-grid"></div>
+          <div id="cases" class="incidents-grid"></div>
         </div>
       </section>
 
       <section class="band-light" id="cities">
         <div class="cities-layout">
-          <figure>
+          <figure class="cities-media">
             <img
               src="/glass-portrait.jpg"
-              alt="A close tumbler of sparkling water, condensation on the glass, fine bubbles rising in cool teal light with a warm glint on the rim."
+              alt="כוס גבוהה של מים מוגזים קרים עם טיפות עיבוי ובועות עולות באור כחול תכלת עמוק."
             />
           </figure>
           <div>
-            <h2>Where the water flows</h2>
-            <div id="cities-root"><p>Reading the public record.</p></div>
+            <h2>איפה זורם המוגז</h2>
+            <div id="cities-root"><p>קוראים את הארכיון הציבורי...</p></div>
           </div>
         </div>
       </section>
 
-      <section class="band-light" id="ledger">
+      <section class="band-tint" id="ledger">
         <div class="wrap wide">
-          <h2>All <span id="nrows">the</span> records</h2>
-          <p>
-            The index is every review that names the bottle. Click a column header to sort. A shekel figure is a price for one bottle. “comped” means the bill printed 0 with an asterisk. “no unit price” means the bottle is mentioned and not priced per bottle. “All reviews” is the rest of the crawl, paged so the table stays quick. Tone is an approximate reading of the headline and subtitle, not a verdict the critic wrote down.
+          <h2>כל <span id="nrows">355</span> הרשומות במדד</h2>
+          <p class="prose">
+            ברירת המחדל מציגה כל ביקורת שבה הבקבוק מוזכר. לחצו על כותרת עמודה כדי למיין, חפשו מסעדה או עיר, או העבירו כל רשומה ישירות אל מחשבון החשבון כדי ליצור ממנה כרטיס לשיתוף.
           </p>
-          <div id="ledger-root"><p>Reading the public record.</p></div>
+          <div id="ledger-root"><p>קוראים את הארכיון הציבורי...</p></div>
         </div>
       </section>
 
       <section class="band-dark" id="method">
         <div class="wrap narrow" id="method-root">
-          <h2>Methodology &amp; provenance</h2>
-          <p>Reading the public record.</p>
+          <h2>מתודולוגיה ומקורות</h2>
+          <p>קוראים את הארכיון הציבורי...</p>
         </div>
       </section>
     </main>
 
     <footer>
-      <p class="sig">Built with affection for <bdi lang="he" dir="rtl">שגיא כהן</bdi> and his unwavering order.</p>
+      <div class="wrap wide footer-inner">
+        <p class="sig">נבנה בהוקרה לשגיא כהן ולהזמנה העקבית ביותר בעיתונות הישראלית.</p>
+        <p class="footer-note">כל הנתונים נשענים על הארכיון הפומבי של ״הארץ״ ומדד המחירים לצרכן של הלמ״ס.</p>
+      </div>
     </footer>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

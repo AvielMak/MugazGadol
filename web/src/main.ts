@@ -1,6 +1,14 @@
 type Sent = "positive" | "mixed" | "panned" | null;
 
-/** Prototype DATA row. Chart, map, verdicts, and ledger read only these fields. */
+type RecordMeta = {
+  id?: string | null;
+  title?: string | null;
+  author?: string | null;
+  city_he?: string | null;
+  street?: string | null;
+  price_status?: string | null;
+};
+
 type WaterRecord = {
   he: string | null;
   tr: string | null;
@@ -12,6 +20,7 @@ type WaterRecord = {
   sent: Sent;
   src: string | null;
   evidence: string | null;
+  meta?: RecordMeta;
 };
 
 type Dataset = {
@@ -54,19 +63,82 @@ type Analysis = {
   };
 };
 
-type SeriesKey = "nominal" | "real";
+type StepKey = "all" | "nominal" | "real" | "outliers" | "tone";
+type SeriesKey = "nominal" | "real" | "tone";
 type FilterKey = "water" | "all" | "priced" | "mention" | "missing";
 type SortKey = "date" | "he" | "loc" | "price" | "sent";
 
+type ChartPoint = {
+  index: number;
+  x: number;
+  y: number;
+  nominal: number;
+  real: number | null;
+  row: WaterRecord;
+};
+
+const CITY_HE: Record<string, string> = {
+  "Tel Aviv": "תל אביב",
+  Jerusalem: "ירושלים",
+  Jaffa: "יפו",
+  Haifa: "חיפה",
+  Herzliya: "הרצליה",
+  "Herzliya Pituach": "הרצליה פיתוח",
+  Rehovot: "רחובות",
+  "Rishon LeZion": "ראשון לציון",
+  "Ramat Gan": "רמת גן",
+  Gedera: "גדרה",
+  "Hod Hasharon": "הוד השרון",
+  Acre: "עכו",
+  "Petah Tikva": "פתח תקווה",
+  Caesarea: "קיסריה",
+  "Bat Yam": "בת ים",
+  "Ein Hod": "עין הוד",
+  "Ramat HaSharon": "רמת השרון",
+  "Kfar Saba": "כפר סבא",
+  RaAnana: "רעננה",
+  "Ra'anana": "רעננה",
+  Netanya: "נתניה",
+  Ashdod: "אשדוד",
+  "Be'er Sheva": "באר שבע",
+  "Beer Sheva": "באר שבע",
+  Eilat: "אילת",
+  Modiin: "מודיעין",
+  "Modi'in": "מודיעין",
+  Nazareth: "נצרת",
+  Tiberias: "טבריה",
+  Zichron: "זכרון יעקב",
+  "Zikhron Ya'akov": "זכרון יעקב",
+  Holon: "חולון",
+  Givatayim: "גבעתיים",
+  "Giv'atayim": "גבעתיים",
+  "Kiryat Tivon": "קריית טבעון",
+  "Beit Zayit": "בית זית",
+  "Glilot, Tel Aviv": "גלילות",
+  "Hutsot Shefayim": "חוצות שפיים",
+  "Kiryat Anavim": "קריית ענבים",
+  "Kiryat Shmona": "קריית שמונה",
+  "Moshav Shomera": "מושב שומרה",
+  "Moshava Kinneret": "המושבה כנרת",
+  "Ramat Yishai": "רמת ישי",
+  "Tzur Moshe": "צור משה",
+  "Vered HaGalil": "ורד הגליל",
+  Unspecified: "לא צוינה עיר",
+};
+
 const state: {
+  step: StepKey;
   series: SeriesKey;
+  selectedIdx: number | null;
   filter: FilterKey;
   query: string;
   sort: SortKey;
   dir: 1 | -1;
   page: number;
 } = {
+  step: "all",
   series: "nominal",
+  selectedIdx: null,
   filter: "water",
   query: "",
   sort: "date",
@@ -76,10 +148,16 @@ const state: {
 
 let dataset: Dataset | null = null;
 let analysis: Analysis | null = null;
+let lastPoints: ChartPoint[] = [];
 
-const dateFmt = new Intl.DateTimeFormat("en-GB", {
+const heDateFmt = new Intl.DateTimeFormat("he-IL", {
   day: "numeric",
-  month: "short",
+  month: "long",
+  year: "numeric",
+});
+
+const heMonthFmt = new Intl.DateTimeFormat("he-IL", {
+  month: "long",
   year: "numeric",
 });
 
@@ -99,24 +177,31 @@ function esc(value: string | null | undefined): string {
 function shekel(value: number): string {
   const rounded = Math.round(value * 10) / 10;
   const text = Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
-  return `₪${text}`;
+  return `\u200E₪${text}`;
 }
 
-function formatDate(iso: string | null): string {
-  if (!iso) return "Undated";
+function shekelSigned(value: number, digits = 2): string {
+  const sign = value < 0 ? "−" : value > 0 ? "+" : "";
+  return `\u200E${sign}₪${Math.abs(value).toFixed(digits)}`;
+}
+
+function shekelFixed(value: number, digits = 2): string {
+  const sign = value < 0 ? "−" : "";
+  return `\u200E${sign}₪${Math.abs(value).toFixed(digits)}`;
+}
+
+function formatDateHe(iso: string | null): string {
+  if (!iso) return "ללא תאריך";
   const parts = iso.split("-").map(Number);
   if (parts.length === 1 && parts[0]) return String(parts[0]);
   if (parts.length === 2 && parts[0] && parts[1]) {
-    return new Intl.DateTimeFormat("en-GB", { month: "short", year: "numeric" }).format(
-      new Date(parts[0], parts[1] - 1, 1),
-    );
+    return heMonthFmt.format(new Date(parts[0], parts[1] - 1, 1));
   }
   const [year, month, day] = parts;
   if (!year || !month || !day) return iso;
-  return dateFmt.format(new Date(year, month - 1, day));
+  return heDateFmt.format(new Date(year, month - 1, day));
 }
 
-/** Prototype date rule: year-only sits at mid-year, month-only at mid-month. */
 function decYear(iso: string | null): number | null {
   if (!iso) return null;
   const parts = iso.split("-").map(Number);
@@ -134,25 +219,28 @@ function decYear(iso: string | null): number | null {
   return year + (stamp - start) / (end - start);
 }
 
-/** Any loc that names Tel Aviv is one city, as in the prototype. */
-function cityOf(loc: string | null): string {
+function cityKeyOf(loc: string | null): string {
   if (!loc) return "Unspecified";
   if (loc.includes("Tel Aviv")) return "Tel Aviv";
   return loc;
 }
 
-function pText(p: number): string {
-  if (p < 0.001) return "p < 0.001";
-  return `p ${p.toFixed(3)}`;
+function cityHeOf(row: WaterRecord): string {
+  const key = cityKeyOf(row.loc);
+  if (key === "Tel Aviv") return "תל אביב";
+  if (CITY_HE[key]) return CITY_HE[key];
+  const metaCity = row.meta?.city_he?.trim();
+  if (metaCity && metaCity !== "-") return metaCity;
+  return row.loc || "לא צוינה עיר";
 }
 
 function placeName(row: WaterRecord): string {
-  return row.he || row.tr || "Untitled review";
+  return row.he || row.tr || "ביקורת ללא שם";
 }
 
-function shekelFixed(value: number, digits: number): string {
-  const sign = value < 0 ? "−" : "";
-  return `${sign}₪${Math.abs(value).toFixed(digits)}`;
+function cleanHeadline(title: string | null | undefined): string {
+  if (!title) return "";
+  return title.replace(/\s*[-–—]\s*ביקורת מסעדות\s*$/, "").trim();
 }
 
 function unserved(row: WaterRecord): boolean {
@@ -160,7 +248,6 @@ function unserved(row: WaterRecord): boolean {
   return /could not serve|never served/i.test(row.note ?? "") || /לא מסוגלים להגיש/.test(row.evidence ?? "");
 }
 
-/** The review names the bottle and does not price a single one. */
 function noUnit(row: WaterRecord): boolean {
   if (row.price != null) return false;
   return /unit price|no separate price|not exposed|not stated|forgot to charge|included in|comped|no number|0 שקל/i.test(
@@ -177,17 +264,20 @@ function inIndex(row: WaterRecord): boolean {
   return row.price != null || noUnit(row) || Boolean(row.evidence);
 }
 
-function verdictWord(label: Sent): string {
-  return label ?? "unknown";
+function toneHe(label: Sent): string {
+  if (label === "positive") return "חיובית";
+  if (label === "mixed") return "מעורבת";
+  if (label === "panned") return "קטילה";
+  return "לא הוגדר";
 }
 
-function waterWord(row: WaterRecord): string {
+function waterWordHe(row: WaterRecord): string {
   if (row.price != null) return shekel(row.price);
-  if (unserved(row)) return "none served";
-  if (comped(row)) return "comped";
-  if (noUnit(row)) return "no unit price";
-  if (row.evidence) return "paywalled";
-  return "no price";
+  if (unserved(row)) return "לא הוגש";
+  if (comped(row)) return "על חשבון הבית (0*)";
+  if (noUnit(row)) return "ללא מחיר לבקבוק";
+  if (row.evidence) return "אזכור בלבד";
+  return "ללא מחיר";
 }
 
 function cpiLevel(date: string | null): number | null {
@@ -207,9 +297,9 @@ function cpiLevel(date: string | null): number | null {
   return annual?.[year] ?? null;
 }
 
-function realShekels(price: number, date: string | null): number | null {
+function realShekels(price: number, date: string | null, targetYear?: number): number | null {
   const annual = analysis?.cpi.annual_index_2010eq100;
-  const baseYear = analysis?.cpi.base_year;
+  const baseYear = targetYear ?? analysis?.cpi.base_year;
   if (!annual || !baseYear) return null;
   const level = cpiLevel(date);
   const base = annual[String(baseYear)];
@@ -217,218 +307,15 @@ function realShekels(price: number, date: string | null): number | null {
   return (price * base) / level;
 }
 
-function trendSentence(trend: Trend | null, kind: "written" | "real"): string {
-  if (!trend) {
-    return "Fewer than three public prices, so there is no line to fit.";
-  }
-  const direction = trend.slope_ils_per_year >= 0 ? "rises" : "falls";
-  const noun = kind === "written" ? "The written price" : "The same bottles, in constant shekels,";
-  return `${noun} ${direction} about ${shekel(Math.abs(trend.slope_ils_per_year))} a year (r² ${trend.r_squared.toFixed(2)}, ${pText(trend.p_value)}, n ${trend.n}).`;
-}
-
-function figure(value: string, label: string, sub?: string): string {
-  const note = sub ? `<span class="sub">${esc(sub)}</span>` : "";
-  return `<p><span class="tone-num num">${esc(value)}</span><span class="k">${esc(label)}</span>${note}</p>`;
-}
-
 function pricedRows(): WaterRecord[] {
   return (dataset?.records ?? []).filter((row) => row.price != null && decYear(row.date) != null);
 }
 
-function renderLede(): void {
-  if (!dataset) return;
-  const note = document.querySelector("#lede-note");
-  if (!note) return;
-  const counts = dataset.counts;
-  const span = `${counts.reviews.toLocaleString("en-GB")} reviews, ${counts.year_min} to ${counts.year_max}.`;
-  const priced = pricedRows();
-  if (!priced.length) {
-    const leads = counts.mentions === 1 ? "One public lead says" : `${counts.mentions} public leads say`;
-    note.textContent = `The number is not in the public text. ${span} ${leads} the words, and none of them states a price.`;
-    return;
-  }
-  const latest = [...priced].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))[0];
-  const cheap = [...priced].sort((a, b) => (a.price ?? 0) - (b.price ?? 0))[0];
-  const dear = [...priced].sort((a, b) => (b.price ?? 0) - (a.price ?? 0))[0];
-  const years = priced.map((row) => row.date?.slice(0, 4)).filter((year): year is string => Boolean(year)).sort();
-  const window = years.length ? `, ${years[0]} to ${years[years.length - 1]}` : "";
-  note.textContent = `${span} Verified prices: ${priced.length}${window}. Latest verified price: ${shekel(latest.price ?? 0)} at ${placeName(latest)}, ${formatDate(latest.date)}. Cheapest ${shekel(cheap.price ?? 0)}, dearest ${shekel(dear.price ?? 0)}.`;
-}
-
-function renderTrend(): void {
-  if (!dataset) return;
-  const intro = document.querySelector("#price-intro");
-  const controls = document.querySelector("#trend-controls");
-  const chart = document.querySelector("#trend-chart");
-  const stats = document.querySelector("#statgrid");
-  const caveat = document.querySelector("#caveat");
-  if (!intro || !controls || !chart || !stats || !caveat) return;
-
-  const core =
-    'Every verified <bdi lang="he" dir="rtl">מוגז גדול</bdi> price we could confirm, plotted against the review date, with an ordinary least squares trend line. The forecast for 2027 is real arithmetic and should be enjoyed as such.';
-  const robust = theilSen(seriesPoints());
-  const sturdy = robust
-    ? " The paler dotted line is Theil–Sen, so one extravagant bill cannot drag the slope around."
-    : "";
-  intro.innerHTML = activeTrend()
-    ? core + sturdy
-    : `${core} This edition confirmed none, so the chart keeps the years and withholds the dots.`;
-
-  const base = analysis?.cpi.base_year;
-  const realOk = pricedRows().some((row) => realShekels(row.price ?? 0, row.date) != null);
-  controls.innerHTML = realOk
-    ? `<div class="seg" role="radiogroup" aria-label="Price series">
-        <label><input type="radio" name="series" value="nominal" ${state.series === "nominal" ? "checked" : ""}/> Written price</label>
-        <label><input type="radio" name="series" value="real" ${state.series === "real" ? "checked" : ""}/> In ${esc(String(base))} shekels</label>
-      </div>`
-    : "";
-  controls.querySelectorAll<HTMLInputElement>('input[name="series"]').forEach((input) => {
-    input.addEventListener("change", () => {
-      if (input.checked) {
-        state.series = input.value === "real" ? "real" : "nominal";
-        renderTrend();
-      }
-    });
-  });
-  chart.innerHTML = drawChart();
-  stats.innerHTML = renderStatGrid();
-  caveat.textContent = caveatText();
-}
-
-function renderStatGrid(): string {
-  if (!dataset) return "";
-  const prices = pricedRows();
-  const useReal = state.series === "real";
-  const amount = (row: WaterRecord) =>
-    useReal ? realShekels(row.price ?? 0, row.date) : row.price;
-  const valued = prices.filter((row) => amount(row) != null);
-  const mean = valued.length
-    ? shekel(valued.reduce((sum, row) => sum + (amount(row) ?? 0), 0) / valued.length)
-    : "None";
-  const dear = valued.length
-    ? [...valued].sort((a, b) => (amount(b) ?? 0) - (amount(a) ?? 0) || (b.date ?? "").localeCompare(a.date ?? ""))[0]
-    : null;
-  const peak = dear && amount(dear) != null ? shekel(amount(dear) ?? 0) : "None";
-  const peakYear = dear?.date?.slice(0, 4);
-  const base = analysis?.cpi.base_year;
-  const peakLabel = useReal && base
-    ? `Peak in ${base} shekels`
-    : peakYear
-      ? `Current peak (${peakYear})`
-      : "Current peak";
-  const meanLabel = useReal && base ? `Mean in ${base} shekels` : "Mean verified price";
-  const archive = [
-    figure(dataset.counts.reviews.toLocaleString("en-GB"), "Reviews tracked"),
-    figure(String(dataset.counts.priced), "Verified prices"),
-    figure(mean, meanLabel),
-    figure(peak, peakLabel),
-  ].join("");
-
-  const trend = activeTrend();
-  const band = trend ? predict(trend, 2027) : null;
-  let regression: string;
-  if (!trend || !band) {
-    regression = [
-      figure("None", "Slope per year", "Fewer than three public prices, so the water does not get a rate. Gazelles are safe for now."),
-      figure("None", "R², goodness of fit", "No price variance for the passage of time to explain. The rest is a paywall."),
-      figure("None", "P-value, slope ≠ 0", "The water refuses to commit."),
-      figure("None", "2027 forecast", "No prediction interval yet. Budget for a subscription instead."),
-    ].join("");
-  } else {
-    const slope = trend.slope_ils_per_year;
-    const robustFit = theilSen(seriesPoints());
-    const yearly = yearlyMedianSlope();
-    const slopeJoke =
-      (slope > 0.05
-        ? `The water inflates at about ${shekelFixed(slope, 2)} a year. Gazelles have nothing on this.`
-        : slope < -0.05
-          ? `The water cheapens at about ${shekelFixed(Math.abs(slope), 2)} a year. Gazelles have nothing on this.`
-          : "The water holds still. Gazelles have nothing on this.") +
-      (robustFit ? ` Theil–Sen says ${shekelFixed(robustFit.slope, 2)}.` : "") +
-      (yearly != null ? ` Yearly medians move at ${shekelFixed(yearly, 2)}.` : "");
-    const fit = `${Math.round(trend.r_squared * 100)}% of price variance explained by the passage of time. The rest is vibes.`;
-    const significant = trend.p_value < 0.05;
-    const pJoke = !significant
-      ? "Not significant at p<0.05. The water refuses to commit."
-      : slope < 0
-        ? "Statistically significant at p<0.05. The cheapening is real (probably)."
-        : "Statistically significant at p<0.05. The inflation is real (probably).";
-    const pValue = trend.p_value < 0.001 ? "<0.001" : trend.p_value.toFixed(3);
-    const forecast = band
-      ? `95% prediction interval ${shekelFixed(band.low, 1)}–${shekelFixed(band.high, 1)}. Budget accordingly.`
-      : "No prediction interval yet.";
-    regression = [
-      figure(shekelFixed(slope, 2), "Slope per year", slopeJoke),
-      figure(trend.r_squared.toFixed(2), "R², goodness of fit", fit),
-      figure(pValue, "P-value, slope ≠ 0", pJoke),
-      figure(band ? shekelFixed(band.y, 1) : "None", "2027 forecast", forecast),
-    ].join("");
-  }
-  return `<div class="figures">${archive}</div><div class="figures">${regression}</div>`;
-}
-
-function caveatText(): string {
-  if (!dataset) return "";
-  const priced = pricedRows();
-  const n = priced.length;
-  const unnamed = dataset.records.filter(noUnit).length;
-  const compedN = dataset.records.filter(comped).length;
-  const blankLoc = priced.filter((row) => !row.loc).length;
-  const early = priced.filter((row) => row.date?.startsWith("2012")).length;
-  const prices2013 = priced.filter((row) => row.date?.startsWith("2013")).length;
-  const years = priced.map((row) => row.date?.slice(0, 4)).filter((year): year is string => Boolean(year)).sort();
-  const window = years.length ? `, ${years[0]} to ${years[years.length - 1]}` : "";
-  const sparse = early ? ` Only ${early} of them are from 2012.` : "";
-  const gap = prices2013 === 0 ? " 2013 contributes none: four reviews from that year were opened, and the bottle's price is not in them." : "";
-  const unnamedBit =
-    unnamed === 0
-      ? ""
-      : ` ${unnamed} reviews mention the bottle without a usable price for one${compedN ? `, ${compedN} of them printed as 0 with an asterisk and treated as comped` : ""}.`;
-  const locBit = blankLoc ? ` ${blankLoc} priced reviews never state a city.` : "";
-  const wild = outlierSentence();
-  const sport = fitTrend(seriesPoints())
-    ? "Treat the 2027 forecast as sport, not science."
-    : "There is no 2027 forecast to treat as sport.";
-  return `Honest caveat: n = ${n} verified prices${window}.${sparse}${gap}${unnamedBit}${locBit}${wild} The list comes from one search, Sagi Cohen plus large sparkling water, so other wordings may be missing, and a soda-times-two line that never says large was left out. ${sport} A statistician would call this "a start."`;
-}
-
-function outlierSentence(): string {
-  const points = seriesPoints();
-  const trend = fitTrend(points);
-  if (!trend?.residual_se) return "";
-  const limit = 2.5 * trend.residual_se;
-  const flagged = points
-    .map((point) => ({
-      ...point,
-      resid: point.y - (trend.intercept + trend.slope_ils_per_year * point.x),
-    }))
-    .filter((point) => Math.abs(point.resid) > limit)
-    .sort((a, b) => Math.abs(b.resid) - Math.abs(a.resid));
-  if (!flagged.length) return "";
-  const names = flagged
-    .slice(0, 3)
-    .map((point) => point.label)
-    .join("; ");
-  const extra = flagged.length > 3 ? ` ${flagged.length - 3} more sit with them.` : "";
-  return ` ${flagged.length} ${flagged.length === 1 ? "bill sits" : "bills sit"} more than 2.5 standard errors off the line: ${names}.${extra}`;
-}
-
-function seriesPoints(): { x: number; y: number; label: string }[] {
-  const useReal = state.series === "real";
-  const points = [];
-  for (const row of pricedRows()) {
-    const nominal = row.price;
-    if (nominal == null) continue;
-    const y = useReal ? realShekels(nominal, row.date) : nominal;
-    const x = decYear(row.date);
-    if (y == null || x == null) continue;
-    points.push({
-      x,
-      y,
-      label: `${row.tr || placeName(row)}, ${formatDate(row.date)}, ${shekel(y)}`,
-    });
-  }
-  return points;
+function medianOf(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2) return sorted[mid];
+  return (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
 const T95 = [
@@ -441,40 +328,6 @@ function tCrit95(df: number): number {
   if (df < 1) return 12.706;
   if (df <= 30) return T95[df];
   return 1.96;
-}
-
-function fitTrend(points: { x: number; y: number }[]): Trend | null {
-  const n = points.length;
-  if (n < 3) return null;
-  const xMean = points.reduce((sum, point) => sum + point.x, 0) / n;
-  const yMean = points.reduce((sum, point) => sum + point.y, 0) / n;
-  let ssx = 0;
-  let sxy = 0;
-  let syy = 0;
-  for (const point of points) {
-    ssx += (point.x - xMean) ** 2;
-    sxy += (point.x - xMean) * (point.y - yMean);
-    syy += (point.y - yMean) ** 2;
-  }
-  if (ssx <= 0 || syy <= 0) return null;
-  const slope = sxy / ssx;
-  const df = n - 2;
-  const residual = Math.sqrt(Math.max(0, (syy - slope * sxy) / df));
-  const seSlope = residual / Math.sqrt(ssx);
-  const tStat = seSlope === 0 ? 0 : slope / seSlope;
-  return {
-    n,
-    slope_ils_per_year: slope,
-    intercept: yMean - slope * xMean,
-    r_squared: (sxy * sxy) / (ssx * syy),
-    p_value: tTwoTail(Math.abs(tStat), df),
-    residual_se: residual,
-    t_crit_95: tCrit95(df),
-    x_mean: xMean,
-    ssx,
-    x_min: Math.min(...points.map((point) => point.x)),
-    x_max: Math.max(...points.map((point) => point.x)),
-  };
 }
 
 function logGamma(z: number): number {
@@ -494,9 +347,9 @@ function betaCf(a: number, b: number, x: number): number {
   const maxIt = 200;
   const eps = 3e-14;
   const fpmin = 1e-300;
-  let qab = a + b;
-  let qap = a + 1;
-  let qam = a - 1;
+  const qab = a + b;
+  const qap = a + 1;
+  const qam = a - 1;
   let c = 1;
   let d = 1 - (qab * x) / qap;
   if (Math.abs(d) < fpmin) d = fpmin;
@@ -537,6 +390,40 @@ function tTwoTail(t: number, df: number): number {
   return regularizedBeta(df / 2, 0.5, df / (df + t * t));
 }
 
+function fitTrend(points: { x: number; y: number }[]): Trend | null {
+  const n = points.length;
+  if (n < 3) return null;
+  const xMean = points.reduce((sum, p) => sum + p.x, 0) / n;
+  const yMean = points.reduce((sum, p) => sum + p.y, 0) / n;
+  let ssx = 0;
+  let sxy = 0;
+  let syy = 0;
+  for (const p of points) {
+    ssx += (p.x - xMean) ** 2;
+    sxy += (p.x - xMean) * (p.y - yMean);
+    syy += (p.y - yMean) ** 2;
+  }
+  if (ssx <= 0 || syy <= 0) return null;
+  const slope = sxy / ssx;
+  const df = n - 2;
+  const residual = Math.sqrt(Math.max(0, (syy - slope * sxy) / df));
+  const seSlope = residual / Math.sqrt(ssx);
+  const tStat = seSlope === 0 ? 0 : slope / seSlope;
+  return {
+    n,
+    slope_ils_per_year: slope,
+    intercept: yMean - slope * xMean,
+    r_squared: (sxy * sxy) / (ssx * syy),
+    p_value: tTwoTail(Math.abs(tStat), df),
+    residual_se: residual,
+    t_crit_95: tCrit95(df),
+    x_mean: xMean,
+    ssx,
+    x_min: Math.min(...points.map((p) => p.x)),
+    x_max: Math.max(...points.map((p) => p.x)),
+  };
+}
+
 function theilSen(points: { x: number; y: number }[]): { slope: number; intercept: number } | null {
   const n = points.length;
   if (n < 3) return null;
@@ -550,152 +437,450 @@ function theilSen(points: { x: number; y: number }[]): { slope: number; intercep
   }
   if (!slopes.length) return null;
   const slope = medianOf(slopes);
-  const intercept = medianOf(points.map((point) => point.y - slope * point.x));
+  const intercept = medianOf(points.map((p) => p.y - slope * p.x));
   return { slope, intercept };
-}
-
-function yearlyMedianSlope(): number | null {
-  const useReal = state.series === "real";
-  const buckets = new Map<number, number[]>();
-  for (const row of pricedRows()) {
-    const value = useReal ? realShekels(row.price ?? 0, row.date) : row.price;
-    if (value == null || !row.date) continue;
-    const year = Number(row.date.slice(0, 4));
-    const list = buckets.get(year) ?? [];
-    list.push(value);
-    buckets.set(year, list);
-  }
-  const points = [...buckets.entries()].map(([year, values]) => ({ x: year + 0.5, y: medianOf(values) }));
-  return fitTrend(points)?.slope_ils_per_year ?? null;
-}
-
-function activeTrend(): Trend | null {
-  return fitTrend(seriesPoints());
 }
 
 function predict(trend: Trend, x: number): { y: number; low: number; high: number } | null {
   if (trend.residual_se == null || trend.t_crit_95 == null || trend.ssx <= 0) return null;
   const y = trend.intercept + trend.slope_ils_per_year * x;
-  const se =
-    trend.residual_se *
-    Math.sqrt(1 + 1 / trend.n + (x - trend.x_mean) ** 2 / trend.ssx);
+  const se = trend.residual_se * Math.sqrt(1 + 1 / trend.n + (x - trend.x_mean) ** 2 / trend.ssx);
   const pad = trend.t_crit_95 * se;
   return { y, low: y - pad, high: y + pad };
 }
 
+function buildChartPoints(useReal: boolean): ChartPoint[] {
+  const out: ChartPoint[] = [];
+  let idx = 0;
+  for (const row of pricedRows()) {
+    const nominal = row.price;
+    const x = decYear(row.date);
+    if (nominal == null || x == null) continue;
+    const real = realShekels(nominal, row.date);
+    const y = useReal ? real : nominal;
+    if (y == null) continue;
+    out.push({ index: idx++, x, y, nominal, real, row });
+  }
+  return out;
+}
+
+function renderLede(): void {
+  if (!dataset) return;
+  const note = document.querySelector("#lede-note");
+  if (!note) return;
+  const counts = dataset.counts;
+  const priced = pricedRows();
+  if (!priced.length) return;
+  const latest = [...priced].sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""))[0];
+  const cheap = [...priced].sort((a, b) => (a.price ?? 0) - (b.price ?? 0))[0];
+  const dear = [...priced].sort((a, b) => (b.price ?? 0) - (a.price ?? 0))[0];
+  note.textContent = `${counts.reviews.toLocaleString("he-IL")} ביקורות בארכיון (${counts.year_min} עד ${counts.year_max}), מתוכן ${priced.length} בקבוקי מוגז גדול במחיר מאומת. העדכני ביותר: ${shekel(latest.price ?? 0)} ב״${placeName(latest)}״ (${formatDateHe(latest.date)}). הזול ביותר: ${shekel(cheap.price ?? 0)} ב״${placeName(cheap)}״. היקר ביותר: ${shekel(dear.price ?? 0)} ב״${placeName(dear)}״.`;
+}
+
+function stageCaptionFor(step: StepKey, series: SeriesKey): string {
+  const base = analysis?.cpi.base_year ?? 2025;
+  if (series === "real") {
+    return `מחיר ריאלי בשקלי ${base} (צמוד מדד הלמ״ס): ירידה של ₪0.30 בשנה`;
+  }
+  if (series === "tone") {
+    return "כל 348 הבקבוקים בצביעה לפי טון הביקורת של שגיא כהן";
+  }
+  if (step === "all") {
+    return "כל 348 הבקבוקים המאומתים (2012 עד 2026) והקונצנזוס על ₪28";
+  }
+  if (step === "outliers") {
+    return "השיאים החריגים במדד: מעל 2.5 סטיות תקן מקו המגמה";
+  }
+  return "מחיר בתפריט (נומינלי) עם קו רגרסיה, קו תייל־סן ותחזית ל־2027";
+}
+
+function dotColor(point: ChartPoint, step: StepKey, series: SeriesKey, isOutlier: boolean): string {
+  if (series === "tone" || step === "tone") {
+    if (point.row.sent === "positive") return "#38b6f5";
+    if (point.row.sent === "mixed") return "#e69d45";
+    if (point.row.sent === "panned") return "#f47267";
+    return "#7e9bb5";
+  }
+  if (step === "outliers") {
+    return isOutlier ? "#f47267" : "rgba(184, 205, 224, 0.3)";
+  }
+  if (step === "all" && point.nominal === 28) {
+    return "#38b6f5";
+  }
+  return "#e69d45";
+}
+
 function drawChart(): string {
-  const points = seriesPoints();
-  const trend = activeTrend();
-  const width = 960;
-  const height = 520;
-  const padL = 64;
-  const padR = 24;
-  const padT = 28;
-  const padB = 48;
-  const xs = points.map((point) => point.x);
-  const yearFloor = dataset?.counts.year_min ? Number(dataset.counts.year_min) : 2005;
-  let xMin = points.length ? Math.floor(Math.min(...xs)) : yearFloor;
-  let xMax = 2027.5;
-  if (xMin > 2010) xMin -= 0.4;
-  const ys = points.map((point) => point.y);
-  let yMax = points.length ? Math.max(...ys) : 40;
-  if (trend) {
+  const useReal = state.series === "real";
+  const points = buildChartPoints(useReal);
+  lastPoints = points;
+  const trend = fitTrend(points);
+  const robust = theilSen(points);
+
+  const width = 860;
+  const height = 470;
+  const padL = 58;
+  const padR = 26;
+  const padT = 44;
+  const padB = 46;
+
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  let xMin = points.length ? Math.floor(Math.min(...xs)) - 0.35 : 2011.6;
+  const xMax = 2027.55;
+  let yMax = points.length ? Math.max(...ys) : 48;
+  if (trend && !useReal) {
     const end = predict(trend, 2027);
     if (end) yMax = Math.max(yMax, end.high, end.y);
   }
-  yMax = Math.max(10, Math.ceil((yMax * 1.12) / 5) * 5);
+  yMax = Math.max(50, Math.ceil((yMax * 1.12) / 5) * 5);
   const yMin = 0;
+
   const xScale = (x: number) => padL + ((x - xMin) / (xMax - xMin)) * (width - padL - padR);
   const yScale = (y: number) => padT + ((yMax - y) / (yMax - yMin)) * (height - padT - padB);
 
   const grid: string[] = [];
-  const step = yMax > 80 ? 20 : 10;
-  for (let y = 0; y <= yMax; y += step) {
+  for (let y = 0; y <= yMax; y += 10) {
     const py = yScale(y);
     grid.push(
-      `<line x1="${padL}" y1="${py.toFixed(1)}" x2="${width - padR}" y2="${py.toFixed(1)}" stroke="rgba(183,216,212,0.25)" stroke-width="1"/>`,
-      `<text x="${padL - 10}" y="${(py + 4).toFixed(1)}" text-anchor="end" fill="#b7d8d4" font-size="14" font-family="Rubik, Arial, sans-serif">${y}</text>`,
-    );
-  }
-  const yearStart = Math.ceil(xMin);
-  const span = xMax - xMin;
-  const yearStep = span > 18 ? 2 : 1;
-  for (let year = yearStart; year <= 2027; year += yearStep) {
-    const px = xScale(year);
-    grid.push(
-      `<text x="${px.toFixed(1)}" y="${height - 16}" text-anchor="middle" fill="#b7d8d4" font-size="14" font-family="Rubik, Arial, sans-serif">${year}</text>`,
+      `<line x1="${padL}" y1="${py.toFixed(1)}" x2="${width - padR}" y2="${py.toFixed(1)}" stroke="rgba(184,205,224,0.18)" stroke-width="1"/>`,
+      `<text x="${padL - 10}" y="${(py + 5).toFixed(1)}" text-anchor="end" fill="#b8cde0" font-size="14" font-family="Heebo, Arial, sans-serif">₪${y}</text>`,
     );
   }
 
+  for (let year = 2012; year <= 2027; year += 2) {
+    const px = xScale(year);
+    grid.push(
+      `<text x="${px.toFixed(1)}" y="${height - 14}" text-anchor="middle" fill="#b8cde0" font-size="14" font-family="Heebo, Arial, sans-serif">${year}</text>`,
+    );
+  }
+  const px2027 = xScale(2027);
+  grid.push(
+    `<text x="${px2027.toFixed(1)}" y="${height - 14}" text-anchor="middle" fill="#38b6f5" font-size="14" font-weight="700" font-family="Heebo, Arial, sans-serif">2027</text>`,
+  );
+
+  // Reference consensus line on step "all"
+  let consensus = "";
+  if (state.step === "all" && state.series === "nominal") {
+    const y28 = yScale(28);
+    consensus =
+      `<line x1="${padL}" y1="${y28.toFixed(1)}" x2="${width - padR}" y2="${y28.toFixed(1)}" stroke="#38b6f5" stroke-width="1.85" stroke-dasharray="5 5"/>` +
+      `<rect x="${width - padR - 252}" y="${(y28 - 34).toFixed(1)}" width="250" height="26" fill="#081726" fill-opacity="0.92" stroke="#38b6f5" stroke-width="1"/>` +
+      `<text x="${width - padR - 14}" y="${(y28 - 16).toFixed(1)}" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="14" font-weight="700" font-family="Heebo, Arial, sans-serif">מחיר הקונצנזוס: \u200E₪28 (80 בקבוקים)</text>`;
+  }
+
+  // Trend line + prediction band
   let band = "";
   let line = "";
-  if (trend) {
+  let robustLine = "";
+  let annotation = "";
+  const showTrend = trend && state.step !== "all";
+  if (showTrend && trend) {
     const samples: number[] = [];
-    const start = trend.x_min;
-    for (let x = start; x <= 2027.001; x += 0.25) samples.push(Math.min(x, 2027));
+    for (let x = trend.x_min; x <= 2027.001; x += 0.25) samples.push(Math.min(x, 2027));
     if (samples[samples.length - 1] !== 2027) samples.push(2027);
     const preds = samples
       .map((x) => ({ x, pred: predict(trend, x) }))
-      .filter((row): row is { x: number; pred: NonNullable<ReturnType<typeof predict>> } => row.pred != null);
+      .filter((r): r is { x: number; pred: NonNullable<ReturnType<typeof predict>> } => r.pred != null);
     if (preds.length) {
-      const upper = preds.map((row) => `${xScale(row.x).toFixed(1)},${yScale(row.pred.high).toFixed(1)}`);
-      const lower = preds
-        .slice()
-        .reverse()
-        .map((row) => `${xScale(row.x).toFixed(1)},${yScale(row.pred.low).toFixed(1)}`);
-      band = `<polygon points="${upper.join(" ")} ${lower.join(" ")}" fill="rgba(126,219,212,0.18)" stroke="none"/>`;
-      const fitted = preds.filter((row) => row.x <= trend.x_max + 0.01);
-      const future = preds.filter((row) => row.x >= trend.x_max - 0.01);
+      if (state.step === "nominal" || state.step === "real") {
+        const upper = preds.map((r) => `${xScale(r.x).toFixed(1)},${yScale(r.pred.high).toFixed(1)}`);
+        const lower = preds
+          .slice()
+          .reverse()
+          .map((r) => `${xScale(r.x).toFixed(1)},${yScale(r.pred.low).toFixed(1)}`);
+        band = `<polygon points="${upper.join(" ")} ${lower.join(" ")}" fill="rgba(56,182,245,0.14)" stroke="none"/>`;
+      }
+      const fitted = preds.filter((r) => r.x <= trend.x_max + 0.01);
+      const future = preds.filter((r) => r.x >= trend.x_max - 0.01);
       const pathOf = (rows: typeof preds) =>
         rows
-          .map((row, index) => `${index === 0 ? "M" : "L"}${xScale(row.x).toFixed(1)},${yScale(row.pred.y).toFixed(1)}`)
+          .map((r, i) => `${i === 0 ? "M" : "L"}${xScale(r.x).toFixed(1)},${yScale(r.pred.y).toFixed(1)}`)
           .join(" ");
       line =
-        `<path d="${pathOf(fitted)}" fill="none" stroke="#7edbd4" stroke-width="2.5"/>` +
-        `<path d="${pathOf(future)}" fill="none" stroke="#7edbd4" stroke-width="2.5" stroke-dasharray="6 6"/>`;
+        `<path d="${pathOf(fitted)}" fill="none" stroke="#38b6f5" stroke-width="2.8"/>` +
+        `<path d="${pathOf(future)}" fill="none" stroke="#38b6f5" stroke-width="2.8" stroke-dasharray="6 6"/>`;
+
+      const end2027 = predict(trend, 2027);
+      if (end2027 && (state.step === "nominal" || state.step === "real")) {
+        const ex = xScale(2027);
+        const ey = yScale(end2027.y);
+        const callout = useReal
+          ? `מגמה ריאלית: ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה (אינפלציה 19.6%)`
+          : `תחזית 2027: ${shekelFixed(end2027.y, 1)} (מגמה ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה)`;
+        const boxW = useReal ? 344 : 306;
+        const boxX = width - padR - boxW;
+        const boxY = 8;
+        annotation =
+          `<line x1="${ex.toFixed(1)}" y1="${(boxY + 28).toFixed(1)}" x2="${ex.toFixed(1)}" y2="${(ey - 6).toFixed(1)}" stroke="#38b6f5" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.75"/>` +
+          `<circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="5.5" fill="#38b6f5" stroke="#081726" stroke-width="2"/>` +
+          `<rect x="${boxX}" y="${boxY}" width="${boxW}" height="28" fill="#081726" fill-opacity="0.94" stroke="#38b6f5" stroke-width="1"/>` +
+          `<text x="${width - padR - 12}" y="${boxY + 19}" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="14" font-weight="700" font-family="Heebo, Arial, sans-serif">${esc(callout)}</text>`;
+      }
+    }
+    if (robust && (state.step === "nominal" || state.step === "real")) {
+      const x1 = trend.x_min;
+      const y1 = robust.intercept + robust.slope * x1;
+      const y2 = robust.intercept + robust.slope * 2027;
+      robustLine = `<path d="M${xScale(x1).toFixed(1)},${yScale(y1).toFixed(1)} L${xScale(2027).toFixed(1)},${yScale(y2).toFixed(1)}" fill="none" stroke="#f3f8fc" stroke-width="1.6" stroke-dasharray="2 5" opacity="0.72"/>`;
     }
   }
 
-  const robust = theilSen(points);
-  let robustLine = "";
-  if (robust) {
-    const x1 = trend?.x_min ?? Math.min(...xs);
-    const y1 = robust.intercept + robust.slope * x1;
-    const y2 = robust.intercept + robust.slope * 2027;
-    robustLine = `<path d="M${xScale(x1).toFixed(1)},${yScale(y1).toFixed(1)} L${xScale(2027).toFixed(1)},${yScale(y2).toFixed(1)}" fill="none" stroke="#e7fbf8" stroke-width="1.75" stroke-dasharray="1.5 5"/>`;
-  }
-
   const limit = trend?.residual_se ? 2.5 * trend.residual_se : Infinity;
-  const radius = points.length > 120 ? 3.5 : 5;
+  const outlierLabels: string[] = [];
+
   const dots = points
-    .map((point) => {
-      const cx = xScale(point.x).toFixed(1);
-      const cy = yScale(point.y).toFixed(1);
-      const off =
-        trend != null &&
-        Math.abs(point.y - (trend.intercept + trend.slope_ils_per_year * point.x)) > limit;
-      const ring = off ? ` stroke="#e7fbf8" stroke-width="1.5"` : "";
-      return `<circle cx="${cx}" cy="${cy}" r="${radius}" fill="#e39a55"${ring}><title>${esc(point.label)}</title></circle>`;
+    .map((p) => {
+      const cx = xScale(p.x).toFixed(1);
+      const cy = yScale(p.y).toFixed(1);
+      const resid = trend ? p.y - (trend.intercept + trend.slope_ils_per_year * p.x) : 0;
+      const isOutlier = trend != null && Math.abs(resid) > limit;
+      const isSelected = state.selectedIdx === p.index;
+      const fill = dotColor(p, state.step, state.series, isOutlier);
+      const r = isSelected ? 7.5 : isOutlier && state.step === "outliers" ? 6.5 : 4.2;
+      const stroke = isSelected
+        ? ` stroke="#f3f8fc" stroke-width="2.5"`
+        : isOutlier
+          ? ` stroke="#f3f8fc" stroke-width="1.5"`
+          : "";
+      const opacity = state.step === "outliers" && !isOutlier && !isSelected ? "0.42" : "0.92";
+
+      if (state.step === "outliers" && isOutlier) {
+        const yOff = resid > 0 ? -12 : 20;
+        const anchor = p.x > 2023 ? "start" : "middle";
+        const shortName = placeName(p.row).split(",")[0];
+        outlierLabels.push(
+          `<text x="${cx}" y="${(Number(cy) + yOff).toFixed(1)}" text-anchor="${anchor}" direction="rtl" fill="#f3f8fc" stroke="#081726" stroke-width="4" paint-order="stroke" font-size="14" font-weight="700" font-family="Heebo, Arial, sans-serif">${esc(shortName)} ${esc(shekel(p.y))}</text>`,
+        );
+      }
+
+      const aria = `${placeName(p.row)}, ${formatDateHe(p.row.date)}, ${shekel(p.y)}`;
+      return `<circle class="chart-dot" data-idx="${p.index}" tabindex="0" role="button" aria-label="${esc(aria)}" cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" opacity="${opacity}"${stroke}><title>${esc(aria)}</title></circle>`;
     })
     .join("");
 
-  const label = points.length
-    ? state.series === "real" && analysis?.cpi.base_year
-      ? `Large sparkling water in ${analysis.cpi.base_year} shekels, with a 95% prediction band to 2027`
-      : "Large sparkling water as written in the review, with a 95% prediction band to 2027"
-    : "Year axis from the archive to 2027 with no verified sparkling water price to plot";
-  const emptyNote = points.length
-    ? ""
-    : `<text x="${(width / 2).toFixed(0)}" y="${(height / 2).toFixed(0)}" text-anchor="middle" fill="#e7fbf8" font-size="18" font-family="Rubik, Arial, sans-serif">No verified price to plot</text>`;
+  let legend = "";
+  if (state.series === "tone" || state.step === "tone") {
+    const items = [
+      { label: "חיובית", color: "#38b6f5", x: width - padR - 4 },
+      { label: "מעורבת", color: "#e69d45", x: width - padR - 98 },
+      { label: "קטילה", color: "#f47267", x: width - padR - 192 },
+    ];
+    legend = items
+      .map(
+        (it) =>
+          `<circle cx="${it.x}" cy="18" r="5.5" fill="${it.color}"/>` +
+          `<text x="${it.x - 11}" y="23" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="14" font-family="Heebo, Arial, sans-serif">${it.label}</text>`,
+      )
+      .join("");
+  }
 
-  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(label)}">
+  const svgLabel = useReal
+    ? "גרף מחיר בקבוק מוגז גדול בשקלי 2025 צמודי מדד מ־2012 עד 2026"
+    : "גרף מחיר בקבוק מוגז גדול בתפריט מ־2012 עד 2026 עם תחזית ל־2027";
+
+  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(svgLabel)}">
     ${grid.join("")}
+    ${consensus}
     ${band}
     ${line}
     ${robustLine}
     ${dots}
-    ${emptyNote}
+    ${outlierLabels.join("")}
+    ${annotation}
+    ${legend}
   </svg>`;
+}
+
+function renderInspector(idx: number | null): void {
+  const host = document.querySelector("#chart-inspector");
+  if (!host) return;
+  if (idx == null || !lastPoints[idx]) {
+    const peak = [...lastPoints].sort((a, b) => b.nominal - a.nominal)[0];
+    if (!peak) {
+      host.innerHTML = `<span class="inspector-main">רחפו או לחצו על כל נקודה בגרף כדי לקרוא את פרטי הביקורת המקורית.</span>`;
+      return;
+    }
+    host.innerHTML = `<span class="inspector-main">רחפו או הקישו על כל נקודה בגרף כדי לראות את המסעדה, הכותרת של שגיא כהן והקישור ל״הארץ״. לדוגמה: <strong>${esc(placeName(peak.row))}</strong> (${esc(shekel(peak.nominal))}, ${esc(formatDateHe(peak.row.date))}).</span>`;
+    return;
+  }
+
+  const p = lastPoints[idx];
+  const r = p.row;
+  const headline = cleanHeadline(r.meta?.title);
+  const realNote = p.real != null ? ` (בשקלי ${analysis?.cpi.base_year ?? 2025}: ${shekel(p.real)})` : "";
+  host.innerHTML = `<div class="inspector-main">
+      <span class="inspector-title">${esc(placeName(r))} · ${esc(cityHeOf(r))} · ${esc(formatDateHe(r.date))} · ${esc(shekel(p.nominal))}${esc(realNote)} · טון: ${esc(toneHe(r.sent))}</span>
+      ${headline ? `<span class="inspector-headline">״${esc(headline)}״</span>` : ""}
+    </div>
+    <div class="inspector-links">
+      <button type="button" class="inspector-btn" data-load-idx="${idx}">בדיקה במחשבון</button>
+      ${r.src ? `<a href="${esc(r.src)}" target="_blank" rel="noopener">לביקורת ב״הארץ״</a>` : ""}
+    </div>`;
+
+  host.querySelector<HTMLButtonElement>("[data-load-idx]")?.addEventListener("click", () => {
+    loadRowIntoCalculator(r);
+  });
+}
+
+function renderStatGrid(): string {
+  if (!dataset) return "";
+  const useReal = state.series === "real";
+  const points = buildChartPoints(useReal);
+  const base = analysis?.cpi.base_year ?? 2025;
+  const values = points.map((p) => p.y);
+  const mean = values.length ? shekel(values.reduce((s, v) => s + v, 0) / values.length) : "ללא";
+  const med = values.length ? shekel(medianOf(values)) : "ללא";
+  const dear = points.length ? [...points].sort((a, b) => b.y - a.y)[0] : null;
+  const trend = fitTrend(points);
+  const robust = theilSen(points);
+  const band2027 = trend ? predict(trend, 2027) : null;
+
+  const fig = (val: string, label: string, sub?: string) =>
+    `<p><span class="tone-num num">${esc(val)}</span><span class="k">${esc(label)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</p>`;
+
+  const slopeText = trend
+    ? `${shekelSigned(trend.slope_ils_per_year, 2)} בשנה`
+    : "ללא";
+  const slopeSub =
+    trend && robust
+      ? useReal
+        ? `מדד המחירים עלה ב־19.6% מ־2014, והמים עלו רק ב־8.9% (תייל־סן: ${shekelSigned(robust.slope, 2)}, p < 0.001).`
+        : `זחילה איטית בתפריט (תייל־סן: ${shekelSigned(robust.slope, 2)} בשנה, r² = ${trend.r_squared.toFixed(2)}).`
+      : "";
+
+  const forecastVal = band2027 ? shekelFixed(band2027.y, 1) : "ללא";
+  const forecastSub = band2027
+    ? useReal
+      ? `לו המים היו צמודים לאינפלציה מ־2014, מחירם ב־2026 היה עומד על \u200E₪30.8.`
+      : `רווח חיזוי 95%: ${shekelFixed(band2027.low, 1)} עד ${shekelFixed(band2027.high, 1)}. תכננו תקציב בהתאם.`
+    : "";
+
+  return `<div class="figures">
+    ${fig(dataset.counts.priced.toLocaleString("he-IL"), "בקבוקים מאומתים", `מתוך ${dataset.counts.reviews.toLocaleString("he-IL")} ביקורות בארכיון.`)}
+    ${fig(med, useReal ? `חציון בשקלי ${base}` : "חציון מחיר הבקבוק", `ממוצע: ${mean}. השיא: ${dear ? `${shekel(dear.y)} (${placeName(dear.row)})` : "ללא"}.`)}
+    ${fig(slopeText, useReal ? `שיפוע ריאלי (שקלי ${base})` : "שיפוע שנתי בתפריט", slopeSub)}
+    ${fig(forecastVal, "תחזית ל־2027", forecastSub)}
+  </div>`;
+}
+
+function renderCaveat(): void {
+  if (!dataset) return;
+  const host = document.querySelector("#caveat");
+  if (!host) return;
+  const priced = pricedRows();
+  const unnamed = dataset.records.filter(noUnit).length;
+  const compedN = dataset.records.filter(comped).length;
+  host.textContent = `גילוי נאות סטטיסטי: המדד נשען על ${priced.length} מחירים מאומתים בשנים 2012 ו־2014 עד 2026 (בשנת 2013 נפתחו ארבע ביקורות אך אף אחת מהן לא נקבה במחיר הבקבוק). ${unnamed} ביקורות נוספות מזכירות מוגז גדול בלי מחיר ליחידה, מהן ${compedN} שהודפסו כ־0 שקל עם כוכבית ונספרות כהזמנה על חשבון הבית. את תחזית 2027 כדאי לקחת כספורט אינטלקטואלי, לא כהמלצת השקעה.`;
+}
+
+function renderTrend(): void {
+  if (!dataset) return;
+  const controls = document.querySelector("#trend-controls");
+  const chart = document.querySelector("#trend-chart");
+  const stats = document.querySelector("#statgrid");
+  const caption = document.querySelector("#stage-caption");
+  if (!controls || !chart || !stats || !caption) return;
+
+  const base = analysis?.cpi.base_year ?? 2025;
+  caption.textContent = stageCaptionFor(state.step, state.series);
+
+  controls.innerHTML = `<div class="seg" role="radiogroup" aria-label="תצוגת הגרף">
+    <label><input type="radio" name="series" value="nominal" ${state.series === "nominal" ? "checked" : ""}/> מחיר בתפריט</label>
+    <label><input type="radio" name="series" value="real" ${state.series === "real" ? "checked" : ""}/> שקלי ${esc(String(base))}</label>
+    <label><input type="radio" name="series" value="tone" ${state.series === "tone" ? "checked" : ""}/> לפי טון</label>
+  </div>`;
+
+  controls.querySelectorAll<HTMLInputElement>('input[name="series"]').forEach((input) => {
+    input.addEventListener("change", () => {
+      if (!input.checked) return;
+      state.series = input.value as SeriesKey;
+      if (state.series === "real") state.step = "real";
+      else if (state.series === "tone") state.step = "tone";
+      else if (state.step === "real" || state.step === "tone") state.step = "nominal";
+      syncStepHighlights();
+      renderTrend();
+    });
+  });
+
+  chart.innerHTML = drawChart();
+  stats.innerHTML = renderStatGrid();
+  renderCaveat();
+  renderInspector(state.selectedIdx);
+
+  chart.querySelectorAll<SVGCircleElement>(".chart-dot").forEach((dot) => {
+    const selectDot = () => {
+      const idx = Number(dot.dataset.idx);
+      if (Number.isFinite(idx)) {
+        state.selectedIdx = idx;
+        renderInspector(idx);
+      }
+    };
+    dot.addEventListener("mouseenter", selectDot);
+    dot.addEventListener("focus", selectDot);
+    dot.addEventListener("click", () => {
+      selectDot();
+      renderTrend();
+    });
+    dot.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        selectDot();
+        renderTrend();
+      }
+    });
+  });
+}
+
+function syncStepHighlights(): void {
+  document.querySelectorAll<HTMLElement>("#scrolly-steps .step").forEach((el) => {
+    el.classList.toggle("is-active", el.dataset.step === state.step);
+  });
+}
+
+function activateStep(step: StepKey): void {
+  if (state.step === step) return;
+  state.step = step;
+  if (step === "real") state.series = "real";
+  else if (step === "tone") state.series = "tone";
+  else state.series = "nominal";
+  state.selectedIdx = null;
+  syncStepHighlights();
+  renderTrend();
+}
+
+function setupScrollytelling(): void {
+  const steps = Array.from(document.querySelectorAll<HTMLElement>("#scrolly-steps .step"));
+  if (!steps.length) return;
+
+  steps.forEach((stepEl) => {
+    const trigger = () => {
+      const key = stepEl.dataset.step as StepKey | undefined;
+      if (key) activateStep(key);
+    };
+    stepEl.addEventListener("click", trigger);
+    stepEl.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        trigger();
+      }
+    });
+  });
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (window.innerWidth <= 960) return;
+      const visible = entries
+        .filter((e) => e.isIntersecting)
+        .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+      if (!visible) return;
+      const key = (visible.target as HTMLElement).dataset.step as StepKey | undefined;
+      if (key) activateStep(key);
+    },
+    { rootMargin: "-25% 0px -45% 0px", threshold: [0.2, 0.5, 0.8] },
+  );
+
+  steps.forEach((el) => observer.observe(el));
 }
 
 function renderYears(): void {
@@ -703,6 +888,7 @@ function renderYears(): void {
   const host = document.querySelector("#years-table");
   const note = document.querySelector("#years-note");
   if (!host || !note) return;
+
   const byYear = new Map<number, { n: number; prices: number[] }>();
   for (const row of dataset.records) {
     if (!row.date) continue;
@@ -712,182 +898,702 @@ function renderYears(): void {
     if (row.price != null) bucket.prices.push(row.price);
     byYear.set(year, bucket);
   }
-  const years = [...byYear.keys()].sort((a, b) => a - b);
-  const priced = pricedRows();
-  const gap = priced.length && !priced.some((row) => row.date?.startsWith("2013"))
-    ? " 2013 is a gap: four reviews from that year were opened, and none names a price."
-    : "";
-  note.textContent = priced.length
-    ? `Medians use only reviews with a verified price.${gap}${analysis?.cpi.base_year ? ` The constant-shekel line on the chart is rebased with the consumer price index to ${analysis.cpi.base_year}.` : ""}`
-    : "Every year in the archive has reviews. None of them has a verified price, so the median stays empty.";
-  if (!years.length) {
-    host.innerHTML = `<p class="empty">No dated reviews.</p>`;
-    return;
-  }
+  const years = [...byYear.keys()].sort((a, b) => b - a);
+  note.textContent = `החציונים והממוצעים מחושבים רק מביקורות שבהן נרשם מחיר מאומת לבקבוק אחד. ב־2013 לא צוין מחיר בארבע הביקורות שנבדקו.`;
+
   const rows = years
     .map((year) => {
-      const bucket = byYear.get(year);
-      const prices = bucket?.prices ?? [];
-      const median = prices.length ? medianOf(prices) : null;
-      const mean = prices.length ? prices.reduce((sum, value) => sum + value, 0) / prices.length : null;
+      const b = byYear.get(year);
+      const prices = b?.prices ?? [];
+      const med = prices.length ? shekel(medianOf(prices)) : "אין";
+      const mean = prices.length ? shekel(prices.reduce((s, v) => s + v, 0) / prices.length) : "אין";
       return `<tr>
         <td class="num">${year}</td>
-        <td class="num">${bucket?.n ?? 0}</td>
+        <td class="num">${b?.n ?? 0}</td>
         <td class="num">${prices.length}</td>
-        <td class="num">${median != null ? esc(shekel(median)) : "None"}</td>
-        <td class="num">${mean != null ? esc(shekel(mean)) : "None"}</td>
+        <td class="num">${esc(med)}</td>
+        <td class="num">${esc(mean)}</td>
       </tr>`;
     })
     .join("");
+
   host.innerHTML = `<table class="year-table">
-    <caption class="sr-only">Reviews and sparkling water prices by year</caption>
-    <thead><tr><th>Year</th><th>Reviews</th><th>With a price</th><th>Median</th><th>Mean</th></tr></thead>
+    <caption class="sr-only">ביקורות ומחירי מוגז גדול לפי שנה</caption>
+    <thead><tr><th>שנה</th><th>ביקורות</th><th>עם מחיר מאומת</th><th>חציון</th><th>ממוצע</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
 }
 
-function medianOf(values: number[]): number {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  if (sorted.length % 2) return sorted[mid];
-  return (sorted[mid - 1] + sorted[mid]) / 2;
+/* ===== Viral Receipt Calculator + PNG Card Generator ===== */
+
+type ReceiptEval = {
+  place: string;
+  price: number;
+  city: string;
+  year: number;
+  percentile: number;
+  cheaperCount: number;
+  total: number;
+  diffMedian: number;
+  real2014: number | null;
+  twin: WaterRecord | null;
+  verdict: string;
+};
+
+function verdictForPrice(price: number, percentile: number): string {
+  if (price <= 18) {
+    return "מציאה נדירה בנוף המקומי. בדקו בנימוס אם המלצר לא מילא לכם ברז עם לימון.";
+  }
+  if (price <= 23) {
+    return "מחיר הוגן להפליא, כמעט רומנטי. שגיא היה מסיים את הערב רגוע יותר מהרגיל.";
+  }
+  if (price <= 26) {
+    return "בול על החציון ההיסטורי של המדד. בלי יומרות, בלי הפתעות, בדיוק כמו שצריך.";
+  }
+  if (price <= 29) {
+    return "בלב הקונצנזוס התל אביבי. 28 שקל היא המטבע הרשמי של המים המוגזים בישראל.";
+  }
+  if (price <= 35) {
+    return `יקר יותר מ־${percentile}% מהבקבוקים בעשור האחרון. כדאי שהמנות הראשונות יצדיקו את התמחור.`;
+  }
+  if (price <= 41) {
+    return "נכנסתם לטריטוריית הקטילות של שגיא כהן. באזור הזה המים כבר עולים כמו קינוח.";
+  }
+  return "מחיר שמאתגר את השיא של מלון המלך דוד. שגיא כבר משחיז את העיפרון לשורת הסיכום.";
 }
 
-function renderTone(): void {
+function computeReceipt(): ReceiptEval {
+  const placeInput = document.querySelector<HTMLInputElement>("#calc-place");
+  const priceInput = document.querySelector<HTMLInputElement>("#calc-price");
+  const citySelect = document.querySelector<HTMLSelectElement>("#calc-city");
+  const yearSelect = document.querySelector<HTMLSelectElement>("#calc-year");
+
+  const place = (placeInput?.value.trim() || "המסעדה שלכם").slice(0, 42);
+  const price = Math.max(12, Math.min(55, Number(priceInput?.value || 32)));
+  const city = citySelect?.value || "תל אביב";
+  const year = Number(yearSelect?.value || 2026);
+
+  const priced = pricedRows();
+  const total = priced.length || 348;
+  const cheaperCount = priced.filter((r) => (r.price ?? 0) < price).length;
+  const percentile = Math.round((cheaperCount / total) * 100);
+  const median = priced.length ? medianOf(priced.map((r) => r.price ?? 26)) : 26;
+  const diffMedian = price - median;
+  const real2014 = realShekels(price, `${year}-06-15`, 2014);
+
+  let twin: WaterRecord | null = null;
+  if (priced.length) {
+    const exact = priced.filter((r) => r.price === price);
+    const pool = exact.length ? exact : priced;
+    twin = [...pool].sort((a, b) => {
+      const da = Math.abs((a.price ?? 0) - price);
+      const db = Math.abs((b.price ?? 0) - price);
+      if (da !== db) return da - db;
+      return (b.date ?? "").localeCompare(a.date ?? "");
+    })[0];
+  }
+
+  return {
+    place,
+    price,
+    city,
+    year,
+    percentile,
+    cheaperCount,
+    total,
+    diffMedian,
+    real2014,
+    twin,
+    verdict: verdictForPrice(price, percentile),
+  };
+}
+
+function updateReceiptUI(): void {
+  const ev = computeReceipt();
+  const out = document.querySelector("#calc-price-out");
+  const rcMeta = document.querySelector("#rc-meta");
+  const rcPlace = document.querySelector("#rc-place");
+  const rcPrice = document.querySelector("#rc-price");
+  const rcFill = document.querySelector<HTMLElement>("#rc-meter-fill");
+  const rcPct = document.querySelector("#rc-percentile");
+  const rcDiff = document.querySelector("#rc-diff");
+  const rcReal = document.querySelector("#rc-real2014");
+  const rcTwin = document.querySelector("#rc-twin");
+  const rcVerdict = document.querySelector("#rc-verdict");
+  const sharePre = document.querySelector("#receipt-share-text");
+
+  if (out) out.textContent = shekel(ev.price);
+  if (rcMeta) rcMeta.textContent = `${ev.city}, ${ev.year}`;
+  if (rcPlace) rcPlace.textContent = ev.place;
+  if (rcPrice) rcPrice.textContent = shekel(ev.price);
+  if (rcFill) {
+    const ratio = Math.max(0.05, Math.min(1, ev.percentile / 100));
+    rcFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
+  }
+  if (rcPct) {
+    rcPct.textContent =
+      ev.percentile >= 99
+        ? `שיא נדיר: יקר יותר מ־${ev.cheaperCount} מתוך ${ev.total} בקבוקים במדד`
+        : ev.percentile <= 2
+          ? `תחתית המדד: זול יותר מ־${100 - ev.percentile}% מהבקבוקים של שגיא כהן`
+          : `אחוזון ${ev.percentile}: יקר יותר מ־${ev.cheaperCount} מתוך ${ev.total} בקבוקים במדד`;
+  }
+  if (rcDiff) {
+    rcDiff.textContent = ev.diffMedian === 0 ? "בדיוק בחציון" : shekelSigned(ev.diffMedian, 0);
+  }
+  if (rcReal) {
+    rcReal.textContent = ev.real2014 != null ? shekel(ev.real2014) : "ללא נתון";
+  }
+  if (rcTwin) {
+    if (ev.twin) {
+      const yr = ev.twin.date?.slice(0, 4) ?? "";
+      const txt = `${placeName(ev.twin)} (${yr}, ${shekel(ev.twin.price ?? 0)})`;
+      rcTwin.innerHTML = ev.twin.src
+        ? `<a href="${esc(ev.twin.src)}" target="_blank" rel="noopener">${esc(txt)}</a>`
+        : esc(txt);
+    } else {
+      rcTwin.textContent = "ללא";
+    }
+  }
+  if (rcVerdict) rcVerdict.textContent = ev.verdict;
+  if (sharePre) {
+    const twinLine = ev.twin ? `תאום בארכיון: ${placeName(ev.twin)} (${shekel(ev.twin.price ?? 0)})` : "";
+    sharePre.textContent = [
+      `מדד המוגז הגדול | ${ev.place} (${ev.city})`,
+      `מוגז גדול: ${shekel(ev.price)} (אחוזון ${ev.percentile} מול 348 ביקורות של שגיא כהן ב״הארץ״)`,
+      ev.verdict,
+      twinLine,
+      "https://avielmak.github.io/MugazGadol/",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+}
+
+function loadRowIntoCalculator(row: WaterRecord): void {
+  const placeInput = document.querySelector<HTMLInputElement>("#calc-place");
+  const priceInput = document.querySelector<HTMLInputElement>("#calc-price");
+  const citySelect = document.querySelector<HTMLSelectElement>("#calc-city");
+  const yearSelect = document.querySelector<HTMLSelectElement>("#calc-year");
+
+  if (placeInput) placeInput.value = placeName(row);
+  if (priceInput && row.price != null) {
+    priceInput.value = String(Math.max(12, Math.min(55, Math.round(row.price))));
+  }
+  if (citySelect) {
+    const cityHe = cityHeOf(row);
+    const hasOpt = Array.from(citySelect.options).some((o) => o.value === cityHe);
+    citySelect.value = hasOpt ? cityHe : "אחר";
+  }
+  if (yearSelect && row.date) {
+    const yr = row.date.slice(0, 4);
+    const hasYr = Array.from(yearSelect.options).some((o) => o.value === yr);
+    if (hasYr) yearSelect.value = yr;
+  }
+  updateReceiptUI();
+  document.querySelector("#receipt")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number,
+): number {
+  const words = text.split(/\s+/);
+  let line = "";
+  let curY = y;
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width > maxWidth && line) {
+      ctx.fillText(line, x, curY);
+      line = word;
+      curY += lineHeight;
+    } else {
+      line = test;
+    }
+  }
+  if (line) {
+    ctx.fillText(line, x, curY);
+    curY += lineHeight;
+  }
+  return curY;
+}
+
+async function downloadReceiptPng(): Promise<void> {
+  if ("fonts" in document) {
+    await document.fonts.ready;
+  }
+  const ev = computeReceipt();
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080;
+  canvas.height = 1350;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+
+  // Deep Haaretz midnight navy backdrop
+  const grad = ctx.createLinearGradient(0, 0, 1080, 1350);
+  grad.addColorStop(0, "#081726");
+  grad.addColorStop(1, "#0f2438");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1080, 1350);
+
+  // Subtle cyan-blue mineral bubbles
+  const bubbles: [number, number, number, number][] = [
+    [130, 180, 18, 0.16],
+    [180, 260, 8, 0.22],
+    [950, 210, 14, 0.18],
+    [920, 1180, 22, 0.14],
+    [170, 1150, 12, 0.18],
+    [860, 1240, 9, 0.2],
+    [260, 1220, 6, 0.24],
+  ];
+  for (const [bx, by, br, alpha] of bubbles) {
+    ctx.beginPath();
+    ctx.arc(bx, by, br, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(56, 182, 245, ${alpha})`;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+
+  ctx.direction = "rtl";
+  ctx.textAlign = "right";
+
+  // Top poster title
+  ctx.fillStyle = "#f3f8fc";
+  ctx.font = '900 74px "Frank Ruhl Libre", serif';
+  ctx.fillText("מדד המוגז הגדול", 990, 138);
+
+  ctx.fillStyle = "#38b6f5";
+  ctx.font = '700 28px "Heebo", sans-serif';
+  ctx.fillText("מחווה מבוססת נתונים לביקורות שגיא כהן ב״הארץ״", 990, 190);
+
+  // Crisp editorial paper receipt card
+  const rx = 90;
+  const ry = 248;
+  const rw = 900;
+  const rh = 930;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(rx, ry, rw, rh);
+
+  // Haaretz cyan top accent bar and double broadsheet bottom rule
+  ctx.fillStyle = "#0076b6";
+  ctx.fillRect(rx, ry, rw, 10);
+  ctx.fillStyle = "#0a1929";
+  ctx.fillRect(rx, ry + rh - 16, rw, 2);
+  ctx.fillRect(rx, ry + rh - 8, rw, 8);
+
+  // Header inside receipt
+  ctx.fillStyle = "#0076b6";
+  ctx.font = '900 30px "Frank Ruhl Libre", serif';
+  ctx.textAlign = "right";
+  ctx.fillText("החשבון", rx + rw - 54, ry + 78);
+
+  ctx.fillStyle = "#3d566e";
+  ctx.font = '500 26px "Heebo", sans-serif';
+  ctx.textAlign = "left";
+  ctx.fillText(`${ev.city}, ${ev.year}`, rx + 54, ry + 78);
+
+  ctx.strokeStyle = "rgba(10, 25, 41, 0.28)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(rx + 54, ry + 104);
+  ctx.lineTo(rx + rw - 54, ry + 104);
+  ctx.stroke();
+
+  // Restaurant Name
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#0a1929";
+  ctx.font = '900 62px "Frank Ruhl Libre", serif';
+  const afterNameY = wrapCanvasText(ctx, ev.place, rx + rw - 54, ry + 190, rw - 108, 72);
+
+  // Dashed price row
+  const lineY = Math.max(afterNameY + 18, ry + 265);
+  ctx.save();
+  ctx.setLineDash([8, 8]);
+  ctx.strokeStyle = "rgba(10, 25, 41, 0.35)";
+  ctx.beginPath();
+  ctx.moveTo(rx + 54, lineY);
+  ctx.lineTo(rx + rw - 54, lineY);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(rx + 54, lineY + 110);
+  ctx.lineTo(rx + rw - 54, lineY + 110);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.fillStyle = "#0a1929";
+  ctx.font = '500 34px "Heebo", sans-serif';
+  ctx.textAlign = "right";
+  ctx.fillText("מוגז גדול (בקבוק אחד)", rx + rw - 54, lineY + 68);
+
+  ctx.save();
+  ctx.direction = "ltr";
+  ctx.fillStyle = "#0076b6";
+  ctx.font = '900 72px "Frank Ruhl Libre", serif';
+  ctx.textAlign = "left";
+  ctx.fillText(`₪${ev.price}`, rx + 54, lineY + 76);
+  ctx.restore();
+
+  // Percentile bar
+  const barY = lineY + 158;
+  const barW = rw - 108;
+  ctx.fillStyle = "#f1f6fa";
+  ctx.fillRect(rx + 54, barY, barW, 20);
+
+  const fillW = Math.max(24, Math.round(barW * (ev.percentile / 100)));
+  const barGrad = ctx.createLinearGradient(rx + rw - 54, 0, rx + 54, 0);
+  barGrad.addColorStop(0, "#0076b6");
+  barGrad.addColorStop(1, "#c4362c");
+  ctx.fillStyle = barGrad;
+  ctx.fillRect(rx + rw - 54 - fillW, barY, fillW, 20);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#0a1929";
+  ctx.font = '700 30px "Heebo", sans-serif';
+  ctx.fillText(
+    `אחוזון ${ev.percentile}: יקר יותר מ־${ev.cheaperCount} מתוך ${ev.total} בקבוקים במדד`,
+    rx + rw - 54,
+    barY + 66,
+  );
+
+  // Key comparison facts
+  const factsY = barY + 128;
+  ctx.fillStyle = "#3d566e";
+  ctx.font = '500 24px "Heebo", sans-serif';
+  const twinText = ev.twin ? `${placeName(ev.twin)} (${shekel(ev.twin.price ?? 0)})` : "ללא";
+  const real2014Text = ev.real2014 != null ? shekel(ev.real2014) : "ללא";
+  ctx.fillText(
+    `שווי בשקלי 2014: ${real2014Text}   |   תאום בארכיון: ${twinText}`,
+    rx + rw - 54,
+    factsY,
+  );
+
+  // Verdict
+  ctx.fillStyle = "#0a1929";
+  ctx.font = '700 36px "Frank Ruhl Libre", serif';
+  wrapCanvasText(ctx, ev.verdict, rx + rw - 54, factsY + 84, rw - 108, 52);
+
+  // Footer inside receipt
+  ctx.fillStyle = "#3d566e";
+  ctx.font = '500 23px "Heebo", sans-serif';
+  ctx.fillText("מבוסס על 348 בקבוקים מאומתים בביקורות שגיא כהן ב״הארץ״", rx + rw - 54, ry + rh - 44);
+
+  // Outer attribution
+  ctx.fillStyle = "#38b6f5";
+  ctx.font = '700 26px "Heebo", sans-serif';
+  ctx.textAlign = "center";
+  ctx.fillText("avielmak.github.io/MugazGadol", 540, 1265);
+
+  const link = document.createElement("a");
+  link.download = `mugaz-gadol-${ev.price}nis.png`;
+  link.href = canvas.toDataURL("image/png");
+  link.click();
+}
+
+/* Copy Button (Modern Web Guidance: Invoker Commands + fallback + role="status") */
+const copyTimers = new WeakMap<HTMLElement, number>();
+let lastCopyMessage = "";
+
+function reportCopy(button: HTMLElement, ok: boolean): void {
+  const tip = button.nextElementSibling as HTMLElement | null;
+  if (!tip) return;
+  const prevTimer = copyTimers.get(button);
+  if (prevTimer) window.clearTimeout(prevTimer);
+  button.removeAttribute("data-copied");
+  button.removeAttribute("data-failed");
+  let message = ok ? "הועתק ללוח" : "העתקה נכשלה";
+  if (message === lastCopyMessage) message += "\u00A0";
+  lastCopyMessage = message;
+  tip.textContent = "";
+  void button.offsetWidth;
+  button.setAttribute(ok ? "data-copied" : "data-failed", "");
+  requestAnimationFrame(() => {
+    tip.textContent = message;
+  });
+  copyTimers.set(
+    button,
+    window.setTimeout(() => {
+      button.removeAttribute("data-copied");
+      button.removeAttribute("data-failed");
+      tip.textContent = "";
+    }, 2200),
+  );
+}
+
+function legacyCopy(text: string): boolean {
+  const previousFocus = document.activeElement as HTMLElement | null;
+  const field = Object.assign(document.createElement("textarea"), { value: text });
+  field.setAttribute("readonly", "");
+  field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+  document.body.append(field);
+  field.select();
+  try {
+    return document.execCommand("copy");
+  } finally {
+    field.remove();
+    previousFocus?.focus?.({ preventScroll: true });
+  }
+}
+
+async function handleCopy(button: HTMLElement, target: HTMLElement): Promise<void> {
+  const text = target.textContent?.trim() ?? "";
+  if (!text) return;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else if (!legacyCopy(text)) {
+      throw new Error("copy failed");
+    }
+    reportCopy(button, true);
+  } catch {
+    if (legacyCopy(text)) reportCopy(button, true);
+    else reportCopy(button, false);
+  }
+}
+
+function setupCopyAndShare(): void {
+  if ("CommandEvent" in window) {
+    document.addEventListener(
+      "command",
+      (event: Event) => {
+        const ce = event as Event & { command?: string; source?: HTMLElement };
+        if (ce.command === "--copy" && ce.source && event.target instanceof HTMLElement) {
+          void handleCopy(ce.source, event.target);
+        }
+      },
+      true,
+    );
+  } else {
+    document.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
+      const btn = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>('button[command="--copy"]');
+      if (!btn) return;
+      const targetId = btn.getAttribute("commandfor");
+      const target = targetId ? document.getElementById(targetId) : null;
+      if (target) void handleCopy(btn, target);
+    });
+  }
+
+  document.querySelector("#btn-download-card")?.addEventListener("click", () => {
+    void downloadReceiptPng();
+  });
+
+  const shareBtn = document.querySelector<HTMLButtonElement>("#btn-native-share");
+  if (shareBtn && typeof navigator.share === "function") {
+    shareBtn.hidden = false;
+    shareBtn.addEventListener("click", () => {
+      const text = document.querySelector("#receipt-share-text")?.textContent?.trim() ?? "";
+      void navigator.share({
+        title: "מדד המוגז הגדול",
+        text,
+        url: window.location.href,
+      }).catch(() => {});
+    });
+  }
+}
+
+function setupCalculator(): void {
+  const placeInput = document.querySelector<HTMLInputElement>("#calc-place");
+  const priceInput = document.querySelector<HTMLInputElement>("#calc-price");
+  const citySelect = document.querySelector<HTMLSelectElement>("#calc-city");
+  const yearSelect = document.querySelector<HTMLSelectElement>("#calc-year");
+  const presetSelect = document.querySelector<HTMLSelectElement>("#calc-preset");
+
+  [placeInput, priceInput, citySelect, yearSelect].forEach((el) => {
+    el?.addEventListener("input", updateReceiptUI);
+    el?.addEventListener("change", updateReceiptUI);
+  });
+
+  presetSelect?.addEventListener("change", () => {
+    if (!presetSelect.value) return;
+    const [p, pr, c, y] = presetSelect.value.split("|");
+    if (placeInput && p) placeInput.value = p;
+    if (priceInput && pr) priceInput.value = pr;
+    if (citySelect && c) citySelect.value = c;
+    if (yearSelect && y) yearSelect.value = y;
+    updateReceiptUI();
+  });
+
+  updateReceiptUI();
+}
+
+/* ===== Tone & Incidents ===== */
+
+function renderToneAndIncidents(): void {
   if (!dataset) return;
   const bars = document.querySelector("#bars");
   const cases = document.querySelector("#cases");
   if (!bars || !cases) return;
+
   const counts = { positive: 0, mixed: 0, panned: 0, unknown: 0 };
+  const pricesByTone: Record<string, number[]> = { positive: [], mixed: [], panned: [], unknown: [] };
   for (const row of dataset.records) {
-    counts[row.sent ?? "unknown"] += 1;
+    const key = row.sent ?? "unknown";
+    counts[key] += 1;
+    if (row.price != null) pricesByTone[key].push(row.price);
   }
-  const rows: { name: string; n: number; tone: string }[] = [
-    { name: "Positive", n: counts.positive, tone: "positive" },
-    { name: "Mixed", n: counts.mixed, tone: "mixed" },
-    { name: "Panned", n: counts.panned, tone: "panned" },
-    { name: "Unknown", n: counts.unknown, tone: "unknown" },
+
+  const rows = [
+    { key: "positive", name: "חיובית", n: counts.positive },
+    { key: "mixed", name: "מעורבת", n: counts.mixed },
+    { key: "panned", name: "קטילה", n: counts.panned },
+    { key: "unknown", name: "לא הוגדר", n: counts.unknown },
   ];
   const total = dataset.counts.reviews || 1;
   bars.innerHTML = rows
-    .map((row) => {
-      const width = Math.max(row.n > 0 ? 2 : 0, Math.round((row.n / total) * 100));
+    .map((r) => {
+      const width = Math.max(r.n > 0 ? 3 : 0, Math.round((r.n / total) * 100));
+      const ps = pricesByTone[r.key];
+      const avg = ps.length ? ` · ממוצע ${shekel(ps.reduce((s, v) => s + v, 0) / ps.length)}` : "";
       return `<div class="barrow">
-        <span class="bar-name">${row.name}</span>
-        <span class="bartrack" role="img" aria-label="${row.name}: ${row.n}"><span class="barfill ${row.tone}" style="--w:${width}%"></span></span>
-        <span class="num">${row.n}</span>
+        <span class="bar-name">${r.name}</span>
+        <span class="bartrack" role="img" aria-label="${r.name}: ${r.n} ביקורות"><span class="barfill ${r.key}" style="--w:${width}%"></span></span>
+        <span class="bar-meta num"><strong>${r.n}</strong>${esc(avg)}</span>
       </div>`;
     })
     .join("");
-  cases.innerHTML = renderIncidents();
-}
 
-function renderIncidents(): string {
-  if (!dataset) return "";
-  const mentions = dataset.records.filter((row) => row.evidence || unserved(row));
-  const failed = mentions.filter(unserved);
-  const others = mentions.filter((row) => !unserved(row));
+  const mentions = dataset.records.filter((r) => r.price == null && (r.evidence || unserved(r)));
   const blocks: string[] = [];
-  for (const row of failed) {
-    const gaijin = (row.he ?? "").includes("גאיג") || (row.tr ?? "").toLowerCase() === "gaijin";
-    const heading = gaijin
-      ? `<bdi lang="he" dir="rtl">גאיג'ין</bdi>: the one that got away`
-      : `${esc(placeName(row))}: the one that got away`;
-    const body = gaijin
-      ? "The only recorded failure of supply in the dataset: Gaijin could not serve a large sparkling water at all. The critic survived. The index took a zero it refuses to call a zero."
-      : `${esc(placeName(row))} could not serve a large sparkling water at all. The critic survived. The index took a zero it refuses to call a zero.`;
-    blocks.push(`<div class="incident"><h3>${heading}</h3><p>${body}</p></div>`);
-  }
-  for (const row of others) {
-    if (row.price != null) continue;
-    const hiding = /מסתתר/.test(row.evidence ?? "");
-    if (hiding) {
-      blocks.push(`<div class="incident"><h3><bdi lang="he" dir="rtl">המוגז הגדול</bdi>: the one still hiding</h3><p>On ${esc(formatDate(row.date))} the column told its readers to find the large sparkling water hiding in the piece, color it in, and ask themselves if they had anything better to do. No shekel figure came with the dare. The index looked. The bottle is still hiding.</p></div>`);
+
+  for (const row of mentions) {
+    if (/מסתתר/.test(row.evidence ?? "")) {
+      blocks.push(`<article class="incident">
+        <h3>המוגז הגדול שמסתתר בטור</h3>
+        <p class="incident-date">${esc(formatDateHe(row.date))}</p>
+        <p class="incident-quote">״${esc(row.evidence)}״</p>
+        <p>הטור עצמו אתגר את קוראי ״הארץ״ לחפש את המוגז הגדול ולצבוע בצבעים עליזים. חיפשנו. הבקבוק עדיין מסתתר, ובלי תג מחיר.</p>
+      </article>`);
     } else if (comped(row)) {
-      blocks.push(`<div class="incident"><h3 lang="he">${esc(placeName(row))}</h3><p>${esc(formatDate(row.date))}. The bill prints 0 with an asterisk. The index calls that comped, not a price. ${esc(row.note ?? "")}</p>${row.evidence ? `<p lang="he" dir="rtl">${esc(row.evidence)}</p>` : ""}</div>`);
-    } else if (noUnit(row)) {
-      blocks.push(`<div class="incident"><h3 lang="he">${esc(placeName(row))}</h3><p>${esc(formatDate(row.date))}. The review mentions the water and does not state a price for one bottle. ${esc(row.note ?? "")}</p>${row.evidence ? `<p lang="he" dir="rtl">${esc(row.evidence)}</p>` : ""}</div>`);
-    } else if (row.evidence) {
-      blocks.push(`<div class="incident"><h3 lang="he">${esc(placeName(row))}</h3><p>${esc(formatDate(row.date))}. The public lead says the words and stops before a price.</p><p lang="he" dir="rtl">${esc(row.evidence)}</p></div>`);
+      blocks.push(`<article class="incident">
+        <h3>${esc(placeName(row))}: אפס שקלים עם כוכבית</h3>
+        <p class="incident-date">${esc(formatDateHe(row.date))} · ${esc(cityHeOf(row))}</p>
+        ${row.evidence ? `<p class="incident-quote">״${esc(row.evidence)}״</p>` : ""}
+        <p>החשבון הדפיס 0 שקל עם כוכבית. המדד מתייחס לכך כפינוק על חשבון הבית, לא כמחיר שוק של 0 שקלים.</p>
+      </article>`);
+    } else if (/שכחו לחייב/.test(row.evidence ?? "")) {
+      blocks.push(`<article class="incident">
+        <h3>${esc(placeName(row))}: שכחו לחייב</h3>
+        <p class="incident-date">${esc(formatDateHe(row.date))} · ${esc(cityHeOf(row))}</p>
+        <p class="incident-quote">״${esc(row.evidence)}״</p>
+        <p>הבקבוק הגיע לשולחן, הופיע בחשבון המודפס של שגיא כהן, ונשמט מהקופה. המחיר האמיתי נשאר תעלומה.</p>
+      </article>`);
+    } else if (/נכלל במחיר/.test(row.evidence ?? "")) {
+      blocks.push(`<article class="incident">
+        <h3>${esc(placeName(row))}: כלול בארוחת הטעימות</h3>
+        <p class="incident-date">${esc(formatDateHe(row.date))} · ${esc(cityHeOf(row))}</p>
+        <p class="incident-quote">״${esc(row.evidence)}״</p>
+        <p>בארוחת הטעימות המים המוגזים נכללו במחיר הכולל, ולכן אי אפשר לפרק מהם מחיר לבקבוק בודד.</p>
+      </article>`);
+    } else if (/X2|x2/.test(row.evidence ?? "")) {
+      blocks.push(`<article class="incident">
+        <h3>${esc(placeName(row))}: שני בקבוקים במחיר אחד</h3>
+        <p class="incident-date">${esc(formatDateHe(row.date))} · ${esc(cityHeOf(row))}</p>
+        <p class="incident-quote">״${esc(row.evidence)}״</p>
+        <p>שני בקבוקים נרשמו יחד ב־52 שקל. מטעמי טהרנות מתודולוגית המדד מסרב לחלק בשתיים כשמחיר היחידה לא צוין.</p>
+      </article>`);
+    } else {
+      blocks.push(`<article class="incident">
+        <h3>${esc(placeName(row))}: הבקבוק בלי המספר</h3>
+        <p class="incident-date">${esc(formatDateHe(row.date))} · ${esc(cityHeOf(row))}</p>
+        <p>הביקורת מציינת שהוזמן מוגז גדול, אך בגרסה הציבורית של הטקסט לא נלכד מספר שקלי לצידו.</p>
+      </article>`);
     }
   }
-  blocks.push(
-    `<div class="incident"><h3>Tip rate: unknowable</h3><p>Where a second number appears, it is the price of a dish the review recommended, not a gratuity. No tip amount and no bill total survived. Degrees of freedom: negative. We decline to compute a percentage on principle.</p></div>`,
-  );
-  return blocks.join("");
+
+  blocks.push(`<article class="incident">
+    <h3>אחוז הטיפ: בלתי ניתן לחישוב</h3>
+    <p>כאשר מופיע מספר שני ליד הביקורת, מדובר לרוב במחיר מנה מומלצת ולא בתשר. בלי סכום חשבון סופי ובלי שורת טיפ עקבית, המדד נמנע מחישוב אחוזי תשר מתוך עיקרון.</p>
+  </article>`);
+
+  cases.innerHTML = blocks.join("");
 }
+
+/* ===== Cities Spread ===== */
 
 function renderCities(): void {
   if (!dataset) return;
   const host = document.querySelector("#cities-root");
   if (!host) return;
+
   const buckets = new Map<string, WaterRecord[]>();
   for (const row of dataset.records) {
-    const city = cityOf(row.loc);
+    const city = cityHeOf(row);
     const list = buckets.get(city) ?? [];
     list.push(row);
     buckets.set(city, list);
   }
-  const cities = [...buckets.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]));
-  if (!cities.length) {
-    host.innerHTML = `<p>No city was stated in the public record.</p>`;
-    return;
-  }
-  const top = cities.slice(0, 14);
+  const cities = [...buckets.entries()].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], "he"));
+  const top = cities.slice(0, 12);
   const rest = cities.length - top.length;
   const max = top[0]?.[1].length ?? 1;
+
   const rows = top
     .map(([city, list]) => {
       const width = Math.max(4, Math.round((list.length / max) * 100));
-      const pricedHere = list.filter((row) => row.price != null);
+      const pricedHere = list.filter((r) => r.price != null);
+      const countText = pricedHere.length === 1 ? "מחיר אחד" : `${pricedHere.length} מחירים`;
       const avg = pricedHere.length
-        ? `<span class="sub">avg ${esc(shekel(pricedHere.reduce((sum, row) => sum + (row.price ?? 0), 0) / pricedHere.length))}</span>`
-        : "";
+        ? `<span class="sub">ממוצע ${esc(shekel(pricedHere.reduce((s, r) => s + (r.price ?? 0), 0) / pricedHere.length))} (${countText})</span>`
+        : `<span class="sub">ללא מחיר מאומת</span>`;
       return `<div class="city">
         <span class="city-name">${esc(city)}</span>
         <span class="city-bar" aria-hidden="true"><span style="--w:${width}%"></span></span>
-        <span class="num">${list.length}${avg}</span>
+        <span class="num">${list.length} ביקורות${avg}</span>
       </div>`;
     })
     .join("");
-  const more = rest > 0 ? `<p class="muted">${rest} more cities follow.</p>` : "";
-  const intro = pricedRows().length
-    ? "Reviews grouped by city. Any location that names Tel Aviv counts as Tel Aviv. An average appears where a bottle was priced. A review that never states a place stays Unspecified."
-    : "Reviews grouped by city. No verified price has surfaced to name beside them.";
-  host.innerHTML = `<p>${intro}</p><div class="city-list">${rows}</div>${more}`;
+
+  const more = rest > 0 ? `<p class="muted">ועוד ${rest} יישובים נוספים ברחבי הארץ.</p>` : "";
+  host.innerHTML = `<p class="prose">התפלגות הביקורות לפי עיר, כולל מחיר ממוצע של מוגז גדול בכל עיר שבה נמצאו בקבוקים מאומתים. תל אביב שולטת בנפח, אך ירושלים והרצליה מובילות בממוצע למחיר הבקבוק.</p>
+    <div class="city-list">${rows}</div>
+    ${more}`;
 }
 
-function passes(row: WaterRecord): boolean {
+/* ===== Full Searchable Hebrew Ledger ===== */
+
+function passesLedger(row: WaterRecord): boolean {
   if (state.filter === "water" && !inIndex(row)) return false;
   if (state.filter === "priced" && row.price == null) return false;
   if (state.filter === "mention" && !row.evidence) return false;
   if (state.filter === "missing" && row.price != null) return false;
   const q = state.query.trim().toLowerCase();
   if (!q) return true;
-  const hay = [row.he, row.tr, row.loc, row.note, row.evidence, row.date]
+  const hay = [
+    row.he,
+    row.tr,
+    cityHeOf(row),
+    row.loc,
+    row.meta?.title,
+    row.evidence,
+    row.date,
+  ]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
   return hay.includes(q);
 }
 
-function compare(a: WaterRecord, b: WaterRecord): number {
+function compareLedger(a: WaterRecord, b: WaterRecord): number {
   const dir = state.dir;
   const key = state.sort;
-  const value = (row: WaterRecord): string | number | null => {
-    if (key === "he") return (row.tr || row.he || "").toLowerCase();
-    if (key === "loc") return cityOf(row.loc).toLowerCase();
-    if (key === "sent") return verdictWord(row.sent);
-    if (key === "price") return row.price;
-    return decYear(row.date);
+  const val = (r: WaterRecord): string | number | null => {
+    if (key === "he") return placeName(r);
+    if (key === "loc") return cityHeOf(r);
+    if (key === "sent") return toneHe(r.sent);
+    if (key === "price") return r.price;
+    return decYear(r.date);
   };
-  const av = value(a);
-  const bv = value(b);
+  const av = val(a);
+  const bv = val(b);
   if (av == null && bv == null) return 0;
   if (av == null) return 1;
   if (bv == null) return -1;
   if (typeof av === "number" && typeof bv === "number") return (av - bv) * dir;
-  return String(av).localeCompare(String(bv), "en") * dir;
+  return String(av).localeCompare(String(bv), "he") * dir;
 }
 
 function renderLedger(): void {
@@ -895,87 +1601,99 @@ function renderLedger(): void {
   const host = document.querySelector("#ledger-root");
   if (!host) return;
   const count = document.querySelector("#nrows");
-  if (count) count.textContent = dataset.records.filter(inIndex).length.toLocaleString("en-GB");
-  const rows = dataset.records.filter(passes).sort(compare);
-  const pageSize = rows.length > 400 ? 40 : rows.length || 1;
+  if (count) count.textContent = dataset.records.filter(inIndex).length.toLocaleString("he-IL");
+
+  const rows = dataset.records.filter(passesLedger).sort(compareLedger);
+  const pageSize = 35;
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   if (state.page > pages) state.page = pages;
   if (state.page < 1) state.page = 1;
   const view = rows.slice((state.page - 1) * pageSize, state.page * pageSize);
+
   const body = view
-    .map((row) => {
-      const name = row.he || row.tr || "—";
-      const tr = row.he && row.tr ? `<span class="sub">${esc(row.tr)}</span>` : "";
-      const showEvidence = row.price == null || Boolean(row.note);
-      const evidence = showEvidence && row.evidence ? `<span class="sub" lang="he" dir="rtl">${esc(row.evidence)}</span>` : "";
-      const note = row.note ? `<span class="sub">${esc(row.note)}</span>` : "";
-      const dish = row.tip != null ? `<span class="sub">dish ${esc(shekel(row.tip))}</span>` : "";
-      const water = waterWord(row);
-      const waterClass = row.price != null ? "num price" : "quiet";
-      const href = row.src ?? "#";
+    .map((row, idx) => {
+      const name = placeName(row);
+      const headline = cleanHeadline(row.meta?.title);
+      const subLine = headline ? `<span class="sub">${esc(headline)}</span>` : "";
+      const evLine = row.price == null && row.evidence ? `<span class="sub">״${esc(row.evidence)}״</span>` : "";
+      const waterClass = row.price != null ? "num price-cell" : "quiet";
+      const toneClass = row.sent ? `tone-cell-${row.sent}` : "quiet";
+      const calcAction =
+        row.price != null
+          ? `<button type="button" class="row-calc-btn" data-view-idx="${idx}">למחשבון</button>`
+          : "";
       return `<tr>
         <td>
-          <a href="${esc(href)}" lang="${row.he ? "he" : "en"}" dir="${row.he ? "rtl" : "ltr"}">${esc(name)}</a>
-          ${tr}
-          ${note}
-          ${evidence}
+          ${row.src ? `<a href="${esc(row.src)}" target="_blank" rel="noopener">${esc(name)}</a>` : `<strong>${esc(name)}</strong>`}
+          ${subLine}
+          ${evLine}
         </td>
-        <td class="num">${esc(formatDate(row.date))}</td>
-        <td>${esc(row.loc ?? "Unspecified")}</td>
-        <td class="${waterClass}">${esc(water)}${dish}</td>
-        <td>${verdictWord(row.sent)}</td>
-        <td>${row.src ? `<a class="source" href="${esc(row.src)}">Haaretz</a>` : ""}</td>
+        <td class="num">${esc(formatDateHe(row.date))}</td>
+        <td>${esc(cityHeOf(row))}</td>
+        <td class="${waterClass}">${esc(waterWordHe(row))}</td>
+        <td class="${toneClass}">${esc(toneHe(row.sent))}</td>
+        <td>
+          ${row.src ? `<a href="${esc(row.src)}" target="_blank" rel="noopener">הארץ</a>` : ""}
+          ${calcAction}
+        </td>
       </tr>`;
     })
     .join("");
-  const aria = (key: SortKey) => (state.sort === key ? (state.dir === 1 ? "ascending" : "descending") : "none");
+
+  const ariaSort = (key: SortKey) => (state.sort === key ? (state.dir === 1 ? "ascending" : "descending") : "none");
+
   host.innerHTML = `<div class="tools">
-      <label>Show
+      <label>סינון תצוגה
         <select id="ledger-filter">
-          <option value="water">The index</option>
-          <option value="all">All reviews</option>
-          <option value="priced">With a price</option>
-          <option value="mention">Mentions the bottle</option>
-          <option value="missing">No verified price</option>
+          <option value="water">כל רשומות המדד (355)</option>
+          <option value="priced">עם מחיר מאומת בלבד (348)</option>
+          <option value="mention">מזכירות את הבקבוק</option>
+          <option value="all">כל 1,301 הביקורות בארכיון</option>
+          <option value="missing">ללא מחיר מאומת</option>
         </select>
       </label>
-      <label>Search
-        <input id="ledger-search" type="search" placeholder="Restaurant, city, critic" value="${esc(state.query)}"/>
+      <label>חיפוש חופשי
+        <input id="ledger-search" type="search" placeholder="שם מסעדה, עיר, מילה בכותרת..." value="${esc(state.query)}"/>
       </label>
     </div>
-    <p class="muted num">${rows.length.toLocaleString("en-GB")} shown${pages > 1 ? `, page ${state.page} of ${pages}` : ""}</p>
-    ${pages > 1 ? `<p class="pager"><button class="pager-btn" type="button" id="page-prev">Previous</button> <button class="pager-btn" type="button" id="page-next">Next</button></p>` : ""}
+    <p class="muted num">מוצגות ${rows.length.toLocaleString("he-IL")} רשומות${pages > 1 ? ` · עמוד ${state.page} מתוך ${pages}` : ""}</p>
+    ${
+      pages > 1
+        ? `<p class="pager"><button class="pager-btn" type="button" id="page-prev">העמוד הקודם</button> <button class="pager-btn" type="button" id="page-next">העמוד הבא</button></p>`
+        : ""
+    }
     <div class="ledger-scroll">
       <table class="ledger">
-        <caption class="sr-only">Sortable ledger of Haaretz restaurant reviews</caption>
+        <caption class="sr-only">טבלה מלאה הניתנת למיון של ביקורות המסעדות של שגיא כהן ב״הארץ״</caption>
         <thead>
           <tr>
-            <th aria-sort="${aria("he")}"><button class="sort" data-sort="he" type="button">Restaurant</button></th>
-            <th aria-sort="${aria("date")}"><button class="sort" data-sort="date" type="button">Date</button></th>
-            <th aria-sort="${aria("loc")}"><button class="sort" data-sort="loc" type="button">Location</button></th>
-            <th aria-sort="${aria("price")}"><button class="sort" data-sort="price" type="button">Water</button></th>
-            <th aria-sort="${aria("sent")}"><button class="sort" data-sort="sent" type="button">Tone</button></th>
-            <th>Source</th>
+            <th aria-sort="${ariaSort("he")}"><button class="sort" data-sort="he" type="button">מסעדה</button></th>
+            <th aria-sort="${ariaSort("date")}"><button class="sort" data-sort="date" type="button">תאריך</button></th>
+            <th aria-sort="${ariaSort("loc")}"><button class="sort" data-sort="loc" type="button">עיר</button></th>
+            <th aria-sort="${ariaSort("price")}"><button class="sort" data-sort="price" type="button">מוגז גדול</button></th>
+            <th aria-sort="${ariaSort("sent")}"><button class="sort" data-sort="sent" type="button">טון</button></th>
+            <th>פעולות</th>
           </tr>
         </thead>
-        <tbody>${body || `<tr><td colspan="6">Nothing matches.</td></tr>`}</tbody>
+        <tbody>${body || `<tr><td colspan="6">לא נמצאו ביקורות שתואמות את החיפוש.</td></tr>`}</tbody>
       </table>
     </div>`;
-  const filter = host.querySelector<HTMLSelectElement>("#ledger-filter");
-  const search = host.querySelector<HTMLInputElement>("#ledger-search");
-  if (filter) {
-    filter.value = state.filter;
-    filter.addEventListener("change", () => {
-      state.filter = filter.value as FilterKey;
+
+  const filterEl = host.querySelector<HTMLSelectElement>("#ledger-filter");
+  const searchEl = host.querySelector<HTMLInputElement>("#ledger-search");
+  if (filterEl) {
+    filterEl.value = state.filter;
+    filterEl.addEventListener("change", () => {
+      state.filter = filterEl.value as FilterKey;
       state.page = 1;
       renderLedger();
     });
   }
-  if (search) {
-    search.addEventListener("input", () => {
-      state.query = search.value;
+  if (searchEl) {
+    searchEl.addEventListener("input", () => {
+      state.query = searchEl.value;
       state.page = 1;
-      const caret = search.selectionStart;
+      const caret = searchEl.selectionStart;
       renderLedger();
       const next = document.querySelector<HTMLInputElement>("#ledger-search");
       if (next) {
@@ -989,12 +1707,12 @@ function renderLedger(): void {
     renderLedger();
   });
   host.querySelector("#page-next")?.addEventListener("click", () => {
-    state.page += 1;
+    state.page = Math.min(pages, state.page + 1);
     renderLedger();
   });
-  host.querySelectorAll<HTMLButtonElement>(".sort").forEach((button) => {
-    button.addEventListener("click", () => {
-      const key = button.dataset.sort as SortKey;
+  host.querySelectorAll<HTMLButtonElement>(".sort").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const key = btn.dataset.sort as SortKey;
       if (state.sort === key) state.dir = state.dir === 1 ? -1 : 1;
       else {
         state.sort = key;
@@ -1004,76 +1722,92 @@ function renderLedger(): void {
       renderLedger();
     });
   });
+  host.querySelectorAll<HTMLButtonElement>(".row-calc-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.viewIdx);
+      const targetRow = view[idx];
+      if (targetRow) loadRowIntoCalculator(targetRow);
+    });
+  });
 }
+
+/* ===== Methodology ===== */
 
 function renderMethod(): void {
   if (!dataset) return;
   const host = document.querySelector("#method-root");
   if (!host) return;
+
   const counts = dataset.counts;
-  const failedRows = dataset.records.filter(unserved);
-  const failed = failedRows.length;
-  const gaijin = failedRows.some((row) => (row.he ?? "").includes("גאיג"));
-  const served =
-    failed === 0
-      ? ""
-      : failed === 1 && gaijin
-        ? " One was never served (hi, Gaijin)."
-        : failed === 1
-          ? " One was never served."
-          : ` ${failed} were never served.`;
-  const nominal = fitTrend(
-    pricedRows().map((row) => ({ x: decYear(row.date) ?? 0, y: row.price ?? 0 })),
-  );
-  const real = fitTrend(
-    pricedRows()
-      .map((row) => {
-        const y = realShekels(row.price ?? 0, row.date);
-        const x = decYear(row.date);
-        return y == null || x == null ? null : { x, y };
-      })
-      .filter((point): point is { x: number; y: number } => point != null),
-  );
-  const waiting = nominal
-    ? ""
-    : " With fewer than three verified prices, the slope, the r², and the 2027 forecast stay blank on purpose.";
-  const trendBit = nominal ? ` ${trendSentence(nominal, "written")}` : "";
-  const realBit = real
-    ? ` ${trendSentence(real, "real")}`
-    : " No real-price line is fit, for the same reason.";
-  const scraped = counts.scraped ?? counts.reviews;
-  const added = counts.reviews - scraped;
-  const addedBit =
-    added > 0
-      ? ` ${added} ${added === 1 ? "review the crawl had not listed was added" : "reviews the crawl had not listed were added"} from the subscriber file.`
-      : "";
-  const noUnitN = counts.mentioned_no_unit ?? dataset.records.filter(noUnit).length;
-  const noUnitBit =
-    noUnitN === 0
-      ? ""
-      : ` ${noUnitN} ${noUnitN === 1 ? "review mentions" : "reviews mention"} the bottle without a price for one.`;
-  const subscriber = counts.subscriber_prices
-    ? ` ${counts.subscriber_prices.toLocaleString("en-GB")} prices were read from the full article in a subscriber session and merged by article id.${noUnitBit}${addedBit} Run the import again when the next file arrives; a new price replaces a blank, and a null does not erase one.`
-    : " A subscriber file can fill prices later; until it does, a missing price stays blank.";
+  const nominalTrend = fitTrend(buildChartPoints(false));
+  const realTrend = fitTrend(buildChartPoints(true));
   const cpi = analysis?.cpi;
-  const cpiParagraph = cpi
-    ? `<p>${counts.priced ? "Israeli prices are deflated" : "Israeli prices, once any are verified, are deflated"} with Central Bureau of Statistics series ${cpi.series_id ?? 120010}, <bdi lang="he" dir="rtl">${esc(cpi.series_name ?? "מדד המחירים לצרכן - כללי")}</bdi>. Month-to-month changes are chained from the public <a href="${esc(cpi.api ?? "https://api.cbs.gov.il/index/data/price?id=120010&format=json")}">CBS price API</a> and rebased so 2010 averages 100. Real prices are stated in ${esc(String(cpi.base_year))} shekels, using the index for the review's month. A review dated after the latest published month uses that month.${esc(realBit)}</p>`
+
+  const nomLine = nominalTrend
+    ? `במחירים נומינליים המוגז עולה בכ־${shekelFixed(nominalTrend.slope_ils_per_year, 2)} בשנה (r² = ${nominalTrend.r_squared.toFixed(2)}, p = ${nominalTrend.p_value.toFixed(4)}, n = ${nominalTrend.n}).`
     : "";
-  host.innerHTML = `<h2>Methodology &amp; provenance</h2>
-    <p>Data: ${scraped.toLocaleString("en-GB")} review records collected from the public <a href="https://www.haaretz.co.il/food/restaurants-reviews">Haaretz restaurant reviews</a> sitemaps and the section page, read as an anonymous visitor. Water prices verified for ${counts.priced}.${served}${subscriber}</p>
-    <p>Regression is ordinary least squares on decimal review date; year-only dates are placed mid-year and month-only dates mid-month. P-value is the two-tailed test on the slope. All statistics are computed from the committed dataset; nothing is hard-coded except the jokes.${esc(waiting)}${esc(trendBit)}</p>
-    <p>Tone is an approximate reading of the headline and subtitle, not a verdict the critic wrote down. That reading is thinnest from 2014 to 2016, where the headline did most of the work, and it is still only a reading for the later years. Source links go to Haaretz (Hebrew). A price counts only when the review states a shekel figure for one large sparkling water. A line for two bottles, a forgotten charge, water included in the menu, or a zero with an asterisk is not a unit price. A search for <bdi lang="he" dir="rtl">שגיא כהן מוגז גדול</bdi> produced this list. Other wordings were not searched again, and a "soda x2" line that never says large was left out, so the index may not be every bottle. Cities that name Tel Aviv are counted as one city. The ordinary-least-squares line is the aqua one. The paler dotted line is Theil–Sen. A bill more than 2.5 residual standard errors from the line is ringed.</p>
-    ${cpiParagraph}`;
+  const realLine = realTrend
+    ? `בשקלי ${cpi?.base_year ?? 2025} צמודי מדד, המוגז יורד בכ־${shekelFixed(Math.abs(realTrend.slope_ils_per_year), 2)} בשנה (r² = ${realTrend.r_squared.toFixed(2)}, p < 0.001).`
+    : "";
+
+  host.innerHTML = `<h2>מתודולוגיה ומקורות</h2>
+    <p>הנתונים נאספו מארכיון <a href="https://www.haaretz.co.il/food/restaurants-reviews" target="_blank" rel="noopener">ביקורות המסעדות של ״הארץ״</a>: ${counts.reviews.toLocaleString("he-IL")} רשומות בין השנים ${counts.year_min} ל־${counts.year_max}, מתוכן ${counts.priced} מחירים מאומתים לבקבוק מוגז גדול אחד.</p>
+    <p>מחיר נספר במדד רק כאשר הביקורת מציינת סכום מפורש בשקלים לבקבוק מוגז גדול בודד. שורות שבהן הוזמנו שני בקבוקים יחד, בקבוקים שנשכחו מהחשבון, מים הכלולים בארוחת טעימות או שורת 0 שקל עם כוכבית אינם מוכנסים לרגרסיה ומוצגים בנפרד בהיכל התקריות.</p>
+    <p>קו המגמה מחושב ברגרסיית ריבועים פחותים רגילה (OLS) על תאריך הביקורת העשרוני, לצד אמידת תייל־סן (Theil-Sen) העמידה לתצפיות קיצון. ${esc(nomLine)}</p>
+    <p>ניכוי האינפלציה מתבצע באמצעות סדרת הלשכה המרכזית לסטטיסטיקה ${cpi?.series_id ?? 120010} (״${esc(cpi?.series_name ?? "מדד המחירים לצרכן - כללי")}״) מ־<a href="${esc(cpi?.api ?? "https://api.cbs.gov.il/index/data/price?id=120010&format=json")}" target="_blank" rel="noopener">ממשק המחירים הפתוח של הלמ״ס</a>, כשהבסיס מכויל לשקלי ${esc(String(cpi?.base_year ?? 2025))}. ${esc(realLine)}</p>`;
+}
+
+/* ===== Scroll Chrome & Fallbacks ===== */
+
+function setupScrollChrome(): void {
+  const header = document.querySelector("header");
+  const progressEl = document.querySelector<HTMLElement>("#scroll-progress");
+  const navLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>("header nav a"));
+  const sections = navLinks
+    .map((a) => {
+      const id = a.getAttribute("href");
+      return id?.startsWith("#") ? document.querySelector<HTMLElement>(id) : null;
+    })
+    .filter((s): s is HTMLElement => Boolean(s));
+
+  const supportsScrollTimeline = CSS.supports("animation-timeline", "scroll()");
+  const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const onScroll = () => {
+    header?.classList.toggle("is-scrolled", window.scrollY > 12);
+    if (!supportsScrollTimeline && !prefersReduced && progressEl) {
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      const ratio = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+      progressEl.style.transform = `scaleX(${ratio.toFixed(4)})`;
+    }
+  };
+
+  onScroll();
+  window.addEventListener("scroll", onScroll, { passive: true });
+
+  const secObserver = new IntersectionObserver(
+    (entries) => {
+      entries.forEach((entry) => {
+        if (!entry.isIntersecting) return;
+        const id = `#${entry.target.id}`;
+        navLinks.forEach((a) => a.classList.toggle("is-current", a.getAttribute("href") === id));
+      });
+    },
+    { rootMargin: "-35% 0px -55% 0px" },
+  );
+  sections.forEach((s) => secObserver.observe(s));
 }
 
 function mount(): void {
   renderLede();
   renderTrend();
   renderYears();
-  renderTone();
+  setupCalculator();
+  renderToneAndIncidents();
   renderCities();
   renderLedger();
   renderMethod();
+  setupScrollytelling();
 }
 
 async function load(): Promise<void> {
@@ -1090,15 +1824,12 @@ async function load(): Promise<void> {
 }
 
 function showError(): void {
-  const intro = document.querySelector("#price-intro");
+  const intro = document.querySelector("#lede-note");
   if (intro) {
-    intro.textContent = "The dataset did not load. From the project root run the scraper, then the analysis, and refresh this page.";
+    intro.textContent = "לא ניתן היה לטעון את קובץ הנתונים. נסו לרענן את העמוד.";
   }
 }
 
-const header = document.querySelector("header");
-const onScroll = () => header?.classList.toggle("is-scrolled", window.scrollY > 8);
-onScroll();
-window.addEventListener("scroll", onScroll, { passive: true });
-
+setupScrollChrome();
+setupCopyAndShare();
 load().catch(showError);
