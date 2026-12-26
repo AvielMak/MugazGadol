@@ -424,31 +424,6 @@ function fitTrend(points: { x: number; y: number }[]): Trend | null {
   };
 }
 
-function theilSen(points: { x: number; y: number }[]): { slope: number; intercept: number } | null {
-  const n = points.length;
-  if (n < 3) return null;
-  const slopes: number[] = [];
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      const dx = points[j].x - points[i].x;
-      if (Math.abs(dx) < 1e-9) continue;
-      slopes.push((points[j].y - points[i].y) / dx);
-    }
-  }
-  if (!slopes.length) return null;
-  const slope = medianOf(slopes);
-  const intercept = medianOf(points.map((p) => p.y - slope * p.x));
-  return { slope, intercept };
-}
-
-function predict(trend: Trend, x: number): { y: number; low: number; high: number } | null {
-  if (trend.residual_se == null || trend.t_crit_95 == null || trend.ssx <= 0) return null;
-  const y = trend.intercept + trend.slope_ils_per_year * x;
-  const se = trend.residual_se * Math.sqrt(1 + 1 / trend.n + (x - trend.x_mean) ** 2 / trend.ssx);
-  const pad = trend.t_crit_95 * se;
-  return { y, low: y - pad, high: y + pad };
-}
-
 function buildChartPoints(useReal: boolean): ChartPoint[] {
   const out: ChartPoint[] = [];
   let idx = 0;
@@ -477,21 +452,88 @@ function renderLede(): void {
   note.textContent = `${counts.reviews.toLocaleString("he-IL")} ביקורות בארכיון (${counts.year_min} עד ${counts.year_max}), מתוכן ${priced.length} בקבוקי מוגז גדול במחיר מאומת. העדכני ביותר: ${shekel(latest.price ?? 0)} ב״${placeName(latest)}״ (${formatDateHe(latest.date)}). הזול ביותר: ${shekel(cheap.price ?? 0)} ב״${placeName(cheap)}״. היקר ביותר: ${shekel(dear.price ?? 0)} ב״${placeName(dear)}״.`;
 }
 
+type YearlyPoint = {
+  year: number;
+  n: number;
+  mean: number;
+  median: number;
+  ciLow: number | null;
+  ciHigh: number | null;
+  cpiIndexed: number | null;
+};
+
+function annualCpi(year: number): number | null {
+  const ann = analysis?.cpi.annual_index_2010eq100;
+  if (ann?.[String(year)] != null) return ann[String(year)];
+  const mon = analysis?.cpi.monthly_index_2010eq100;
+  if (!mon) return null;
+  const prefix = `${year}-`;
+  const vals = Object.entries(mon)
+    .filter(([k]) => k.startsWith(prefix))
+    .map(([, v]) => v);
+  if (vals.length) return vals.reduce((s, v) => s + v, 0) / vals.length;
+  return null;
+}
+
+function meanCi95(values: number[]): { mean: number; low: number; high: number } | null {
+  const n = values.length;
+  if (n < 2) return null;
+  const mean = values.reduce((s, v) => s + v, 0) / n;
+  const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1);
+  const se = Math.sqrt(variance / n);
+  const pad = tCrit95(n - 1) * se;
+  return { mean, low: mean - pad, high: mean + pad };
+}
+
+function buildYearlySeries(): { rows: YearlyPoint[]; anchor2014: number | null; cpi2014: number | null } {
+  const byYear = new Map<number, number[]>();
+  for (const r of pricedRows()) {
+    if (!r.date || r.price == null) continue;
+    const yr = Number(r.date.slice(0, 4));
+    if (yr < 2014) continue;
+    const list = byYear.get(yr) ?? [];
+    list.push(r.price);
+    byYear.set(yr, list);
+  }
+  const p2014 = byYear.get(2014) ?? [];
+  const anchor2014 = p2014.length ? p2014.reduce((s, v) => s + v, 0) / p2014.length : null;
+  const cpi2014 = annualCpi(2014);
+
+  const years = [...byYear.keys()].sort((a, b) => a - b);
+  const rows: YearlyPoint[] = years.map((year) => {
+    const vals = byYear.get(year) ?? [];
+    const mean = vals.reduce((s, v) => s + v, 0) / vals.length;
+    const median = medianOf(vals);
+    const ci = meanCi95(vals);
+    const cpiY = annualCpi(year);
+    const cpiIndexed = anchor2014 != null && cpi2014 && cpiY ? anchor2014 * (cpiY / cpi2014) : null;
+    return {
+      year,
+      n: vals.length,
+      mean,
+      median,
+      ciLow: ci?.low ?? null,
+      ciHigh: ci?.high ?? null,
+      cpiIndexed,
+    };
+  });
+  return { rows, anchor2014, cpi2014 };
+}
+
 function stageCaptionFor(step: StepKey, series: SeriesKey): string {
-  const base = analysis?.cpi.base_year ?? 2025;
-  if (series === "real") {
-    return `מחיר ריאלי בשקלי ${base} (צמוד מדד הלמ״ס): ירידה של ₪0.30 בשנה`;
+  if (series === "real" || step === "real") {
+    return "ממוצע המוגז בפועל מול קו האינפלציה (מדד הלמ״ס, בסיס 2014)";
   }
-  if (series === "tone") {
-    return "כל 348 הבקבוקים בצביעה לפי סנטימנט הביקורת של שגיא כהן";
+  if (step === "nominal") {
+    return "ממוצע המוגז השנתי עם רווח סמך 95% (ציר ממוקד: ₪20 עד ₪34)";
   }
-  if (step === "all") {
-    return "כל 348 הבקבוקים המאומתים (2012 עד 2026) והקונצנזוס על ₪28";
+  if (series === "tone" || step === "tone") {
+    return "348 הבקבוקים לפי סנטימנט הביקורת והממוצע בכל קבוצה";
   }
   if (step === "outliers") {
-    return "השיאים החריגים במדד: מעל 2.5 סטיות תקן מקו המגמה";
+    return "שערוריות המחיר במדד: מעל 2.5 סטיות תקן מקו המגמה";
   }
-  return "מחיר בתפריט (נומינלי) עם קו רגרסיה, קו תייל־סן ותחזית ל־2027";
+  return "כל 348 הבקבוקים המאומתים (₪15 עד ₪45) והקונצנזוס ב־₪28";
 }
 
 function dotColor(point: ChartPoint, step: StepKey, series: SeriesKey, isOutlier: boolean): string {
@@ -502,7 +544,7 @@ function dotColor(point: ChartPoint, step: StepKey, series: SeriesKey, isOutlier
     return "#7e9bb5";
   }
   if (step === "outliers") {
-    return isOutlier ? "#f47267" : "rgba(184, 205, 224, 0.3)";
+    return isOutlier ? "#f47267" : "rgba(184, 205, 224, 0.28)";
   }
   if (step === "all" && point.nominal === 28) {
     return "#38b6f5";
@@ -519,14 +561,14 @@ const MOBILE_CHAPTERS: Record<StepKey, { title: string; subHtml: string }> = {
       "מ־15 שקל ב״טרנסילבניה״ ועד 45 שקל ב״לה רג׳אנס״. בין הקצוות נוצר מחיר־על ישראלי: <strong>28 שקל</strong> ב־80 ביקורות שונות.",
   },
   nominal: {
-    title: "המחיר בתפריט זוחל למעלה, אבל בקושי",
+    title: "הממוצע השנתי: כמעט לא זז בעשור",
     subHtml:
-      "קו המגמה הנומינלי עולה בכ־0.17 שקל בשנה בלבד (תייל־סן: 0.12 שקל). לפי הקצב הזה, תחזית 2027 היא <strong>27.2 שקל</strong>.",
+      "בציר ממוקד (₪20 עד ₪34), הממוצע השנתי ורווח הסמך (95%) עולים רק מ־<strong>25.6 שקל</strong> ב־2014 ל־<strong>27.9 שקל</strong> ב־2026.",
   },
   real: {
-    title: "הטוויסט: האינפלציה בלעה יותר מפי שניים מהעלייה",
+    title: "קו האינפלציה חושף את הטוויסט",
     subHtml:
-      "מ־2014 המדד עלה ב־<strong>19.6%</strong> והמוגז רק ב־<strong>8.9%</strong> (לו היה צמוד למדד: <strong>30.8 שקל</strong>). בשקלי 2025 הוא הוזל ב־0.30 שקל לשנה.",
+      "עד 2021 המוגז עקב אחרי המדד. מ־2022 האינפלציה טסה ל־<strong>30.7 שקל</strong> (+19.6%), והמוגז נשאר <strong>2.8 שקל מתחתיה</strong>.",
   },
   outliers: {
     title: "שערוריות המחיר שבלטו מעל הקו",
@@ -536,135 +578,263 @@ const MOBILE_CHAPTERS: Record<StepKey, { title: string; subHtml: string }> = {
   tone: {
     title: "מים יקרים יותר, קטילה כואבת יותר",
     subHtml:
-      "במסעדות שנקטלו המים יקרים יותר (חציון 27 שקל לעומת 26 בחיוביות), וכמעט כל שיאי המחיר מלווים בביקורת צולפת.",
+      "במסעדות שנקטלו הממוצע גבוה יותר (₪26.7 לעומת ₪26.0 בחיוביות), וכמעט כל שיאי המחיר מלווים בביקורת צולפת.",
   },
 };
 
-function drawChart(): string {
-  const useReal = state.series === "real";
-  const points = buildChartPoints(useReal);
+function drawFocusedInflationChart(showInflation: boolean): string {
+  const points = buildChartPoints(false);
   lastPoints = points;
-  const trend = fitTrend(points);
-  const robust = theilSen(points);
+  const { rows } = buildYearlySeries();
 
   const compact = window.innerWidth <= 720;
   const width = compact ? 580 : 860;
-  const height = compact ? 370 : 470;
-  const padL = compact ? 48 : 58;
-  const padR = compact ? 18 : 26;
-  const padT = compact ? 44 : 44;
-  const padB = compact ? 38 : 46;
-  const fontSize = compact ? 15 : 14;
+  const height = compact ? 380 : 465;
+  const padL = compact ? 50 : 58;
+  const padR = compact ? 124 : 178;
+  const padT = compact ? 50 : 50;
+  const padB = compact ? 50 : 54;
+  const fontSize = 14;
 
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  let xMin = points.length ? Math.floor(Math.min(...xs)) - 0.35 : 2011.6;
-  const xMax = 2027.55;
-  let yMax = points.length ? Math.max(...ys) : 48;
-  if (trend && !useReal) {
-    const end = predict(trend, 2027);
-    if (end) yMax = Math.max(yMax, end.high, end.y);
-  }
-  yMax = Math.max(50, Math.ceil((yMax * 1.12) / 5) * 5);
-  const yMin = 0;
+  const xMin = 2013.6;
+  const xMax = 2026.25;
+  const yMin = 20;
+  const yMax = 33.5;
 
   const xScale = (x: number) => padL + ((x - xMin) / (xMax - xMin)) * (width - padL - padR);
   const yScale = (y: number) => padT + ((yMax - y) / (yMax - yMin)) * (height - padT - padB);
 
   const grid: string[] = [];
-  const yStep = compact ? 15 : 10;
-  for (let y = 0; y <= yMax; y += yStep) {
+  const yTicks = compact ? [20, 24, 28, 32] : [20, 22, 24, 26, 28, 30, 32];
+  for (const y of yTicks) {
     const py = yScale(y);
     grid.push(
       `<line x1="${padL}" y1="${py.toFixed(1)}" x2="${width - padR}" y2="${py.toFixed(1)}" stroke="rgba(184,205,224,0.18)" stroke-width="1"/>`,
-      `<text x="${padL - 8}" y="${(py + 5).toFixed(1)}" text-anchor="end" fill="#b8cde0" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">₪${y}</text>`,
+      `<text x="${padL - 10}" y="${(py + 5).toFixed(1)}" direction="ltr" text-anchor="end" fill="#b8cde0" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">₪${y}</text>`,
     );
   }
 
-  const yearsToDraw = compact ? [2012, 2016, 2020, 2024] : [2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026];
+  const yearsToDraw = compact ? [2014, 2018, 2022, 2026] : [2014, 2016, 2018, 2020, 2022, 2024, 2026];
   for (const year of yearsToDraw) {
     const px = xScale(year);
     grid.push(
-      `<text x="${px.toFixed(1)}" y="${height - 12}" text-anchor="middle" fill="#b8cde0" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">${year}</text>`,
+      `<text x="${px.toFixed(1)}" y="${height - 24}" direction="ltr" text-anchor="middle" fill="#b8cde0" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">${year}</text>`,
     );
   }
-  const px2027 = xScale(2027);
-  grid.push(
-    `<text x="${px2027.toFixed(1)}" y="${height - 12}" text-anchor="middle" fill="#38b6f5" font-size="${fontSize}" font-weight="700" font-family="Heebo, Arial, sans-serif">2027</text>`,
-  );
+
+  // Honest axis-focus disclosure right below the axis (right-aligned in RTL)
+  const axisNote = `<text x="${width - padR}" y="${height - 6}" direction="rtl" text-anchor="start" fill="#89a8c4" font-size="12" font-family="Heebo, Arial, sans-serif">ציר ממוקד: \u200E₪20 עד \u200E₪34 (לא מתחיל מאפס)</text>`;
+
+  // Subtle background scatter dots within 20..33.5 (clamped inside 2014..2026 plot so right gutter stays spotless)
+  const bgDots = points
+    .filter((p) => p.x >= 2013.8 && p.y >= yMin && p.y <= yMax)
+    .map((p) => {
+      const cx = xScale(Math.min(2026, p.x)).toFixed(1);
+      const cy = yScale(p.y).toFixed(1);
+      const isSelected = state.selectedIdx === p.index;
+      const aria = `${placeName(p.row)}, ${formatDateHe(p.row.date)}, ${shekel(p.y)}`;
+      return `<circle class="chart-dot" data-idx="${p.index}" tabindex="0" role="button" aria-label="${esc(aria)}" cx="${cx}" cy="${cy}" r="${isSelected ? 7 : 3.4}" fill="${isSelected ? "#f3f8fc" : "#b8cde0"}" opacity="${isSelected ? 1 : 0.2}"><title>${esc(aria)}</title></circle>`;
+    })
+    .join("");
+
+  // 95% CI translucent band around actual yearly means
+  const ciRows = rows.filter((r) => r.ciLow != null && r.ciHigh != null);
+  let ciBand = "";
+  if (ciRows.length >= 2) {
+    const upper = ciRows.map((r) => `${xScale(r.year).toFixed(1)},${yScale(Math.min(yMax, r.ciHigh!)).toFixed(1)}`);
+    const lower = ciRows
+      .slice()
+      .reverse()
+      .map((r) => `${xScale(r.year).toFixed(1)},${yScale(Math.max(yMin, r.ciLow!)).toFixed(1)}`);
+    ciBand = `<polygon points="${upper.join(" ")} ${lower.join(" ")}" fill="rgba(56,182,245,0.16)" stroke="none"/>`;
+  }
+
+  // Shaded divergence zone between CBS inflation and actual sparkling water (2021..2026)
+  let gapRibbon = "";
+  let inflationPath = "";
+  let inflationNodes = "";
+  let gapCallout = "";
+  const inflRows = rows.filter((r) => r.cpiIndexed != null);
+  if (showInflation && inflRows.length >= 2) {
+    const divRows = inflRows.filter((r) => r.year >= 2021);
+    if (divRows.length >= 2) {
+      const topEdge = divRows.map((r) => `${xScale(r.year).toFixed(1)},${yScale(r.cpiIndexed!).toFixed(1)}`);
+      const botEdge = divRows
+        .slice()
+        .reverse()
+        .map((r) => `${xScale(r.year).toFixed(1)},${yScale(r.mean).toFixed(1)}`);
+      gapRibbon = `<polygon points="${topEdge.join(" ")} ${botEdge.join(" ")}" fill="rgba(244,114,103,0.22)" stroke="none"/>`;
+    }
+    const dInfl = inflRows
+      .map((r, i) => `${i === 0 ? "M" : "L"}${xScale(r.year).toFixed(1)},${yScale(r.cpiIndexed!).toFixed(1)}`)
+      .join(" ");
+    inflationPath = `<path d="${dInfl}" fill="none" stroke="#f47267" stroke-width="3.2" stroke-dasharray="7 5"/>`;
+
+    const lastInfl = inflRows[inflRows.length - 1];
+    const ex = xScale(lastInfl.year);
+    const eyInfl = yScale(lastInfl.cpiIndexed!);
+    const eyAct = yScale(lastInfl.mean);
+    const gapAbs = Math.abs(lastInfl.mean - lastInfl.cpiIndexed!).toFixed(1);
+
+    // Direct end-of-line labels placed inside the right gutter (ex + 12 .. width)
+    // In SVG: direction="ltr" text-anchor="start" left-aligns numbers; direction="rtl" text-anchor="end" left-aligns Hebrew!
+    inflationNodes =
+      `<circle cx="${ex.toFixed(1)}" cy="${eyInfl.toFixed(1)}" r="5.5" fill="#f47267" stroke="#081726" stroke-width="2"/>` +
+      `<text x="${(ex + 12).toFixed(1)}" y="${(eyInfl - 5).toFixed(1)}" direction="ltr" text-anchor="start" fill="#f47267" font-size="${fontSize}" font-weight="800" font-family="Heebo, Arial, sans-serif">${esc(shekelFixed(lastInfl.cpiIndexed!, 1))}</text>` +
+      `<text x="${(ex + 12).toFixed(1)}" y="${(eyInfl + 16).toFixed(1)}" direction="rtl" text-anchor="end" fill="#f8b4ae" font-size="${compact ? 12 : 13}" font-weight="700" font-family="Heebo, Arial, sans-serif">${compact ? "צמוד אינפלציה" : "צמוד לאינפלציה (+19.6%)"}</text>`;
+
+    // Vertical gap bracket at 2026 + clean callout box anchored cleanly in open space above the 2021-2024 curve
+    const midY2026 = (eyInfl + eyAct) / 2;
+    const boxW = compact ? 168 : 206;
+    const boxX = xScale(compact ? 2020.0 : 2020.9);
+    const boxY = yScale(32.5);
+    const leaderEndX = xScale(2024.4);
+    const r2024 = inflRows.find((r) => r.year === 2024);
+    const leaderEndY = r2024 && r2024.cpiIndexed != null ? yScale((r2024.cpiIndexed + r2024.mean) / 2) : midY2026;
+
+    gapCallout =
+      `<line x1="${ex.toFixed(1)}" y1="${(eyInfl + 7).toFixed(1)}" x2="${ex.toFixed(1)}" y2="${(eyAct - 7).toFixed(1)}" stroke="#f3f8fc" stroke-width="1.6" stroke-dasharray="2 2"/>` +
+      `<line x1="${(boxX + boxW * 0.65).toFixed(1)}" y1="${(boxY + 26).toFixed(1)}" x2="${leaderEndX.toFixed(1)}" y2="${leaderEndY.toFixed(1)}" stroke="#f47267" stroke-width="1.4"/>` +
+      `<circle cx="${leaderEndX.toFixed(1)}" cy="${leaderEndY.toFixed(1)}" r="3.2" fill="#f47267"/>` +
+      `<rect x="${boxX.toFixed(1)}" y="${boxY.toFixed(1)}" width="${boxW}" height="26" fill="#081726" fill-opacity="0.95" stroke="#f47267" stroke-width="1.2"/>` +
+      `<text x="${(boxX + boxW / 2).toFixed(1)}" y="${(boxY + 18).toFixed(1)}" direction="rtl" text-anchor="middle" fill="#f3f8fc" font-size="${compact ? 12 : 13}" font-weight="700" font-family="Heebo, Arial, sans-serif">${compact ? `${gapAbs} שקל מתחת למדד` : `פער 2026: ${gapAbs} שקל מתחת למדד`}</text>`;
+  }
+
+  // Actual yearly mean line + nodes
+  const dActual = rows
+    .map((r, i) => `${i === 0 ? "M" : "L"}${xScale(r.year).toFixed(1)},${yScale(r.mean).toFixed(1)}`)
+    .join(" ");
+  const actualPath = `<path d="${dActual}" fill="none" stroke="#38b6f5" stroke-width="3.4"/>`;
+  const actualNodes = rows
+    .map((r) => {
+      const cx = xScale(r.year).toFixed(1);
+      const cy = yScale(r.mean).toFixed(1);
+      const tip = `${r.year}: ממוצע ${shekelFixed(r.mean, 1)} (n=${r.n})${r.cpiIndexed != null ? `, צמוד אינפלציה ${shekelFixed(r.cpiIndexed, 1)}` : ""}`;
+      return `<circle cx="${cx}" cy="${cy}" r="4.5" fill="#38b6f5" stroke="#081726" stroke-width="1.8"><title>${esc(tip)}</title></circle>`;
+    })
+    .join("");
+
+  // Start anchor label (2014) and direct end-of-line label (2026)
+  let directLabels = "";
+  if (rows.length >= 2) {
+    const first = rows[0];
+    const last = rows[rows.length - 1];
+    const sx = xScale(first.year);
+    const sy = yScale(first.mean);
+    const ex = xScale(last.year);
+    const ey = yScale(last.mean);
+    directLabels =
+      `<text x="${(sx + 6).toFixed(1)}" y="${(sy - 17).toFixed(1)}" direction="ltr" text-anchor="start" fill="#f3f8fc" stroke="#081726" stroke-width="4" paint-order="stroke" font-size="${compact ? 12 : 13}" font-weight="700" font-family="Heebo, Arial, sans-serif">${first.year}: ${esc(shekelFixed(first.mean, 1))}</text>` +
+      `<circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="5.5" fill="#38b6f5" stroke="#081726" stroke-width="2"/>` +
+      `<text x="${(ex + 12).toFixed(1)}" y="${(ey + 1).toFixed(1)}" direction="ltr" text-anchor="start" fill="#38b6f5" font-size="${fontSize}" font-weight="800" font-family="Heebo, Arial, sans-serif">${esc(shekelFixed(last.mean, 1))}</text>` +
+      `<text x="${(ex + 12).toFixed(1)}" y="${(ey + 22).toFixed(1)}" direction="rtl" text-anchor="end" fill="#b8cde0" font-size="${compact ? 12 : 13}" font-weight="700" font-family="Heebo, Arial, sans-serif">${compact ? "מוגז בפועל" : "מוגז בפועל (+8.7%)"}</text>`;
+  }
+
+  // Self-explanatory top inline SVG legend (RTL: text-anchor="start" starts at x and flows leftward)
+  const legendRight = width - 16;
+  let legend =
+    `<line x1="${legendRight - 22}" y1="20" x2="${legendRight}" y2="20" stroke="#38b6f5" stroke-width="3.2"/>` +
+    `<rect x="${legendRight - 22}" y="13" width="22" height="14" fill="rgba(56,182,245,0.22)"/>` +
+    `<text x="${legendRight - 28}" y="25" direction="rtl" text-anchor="start" fill="#f3f8fc" font-size="${compact ? 13 : 14}" font-weight="700" font-family="Heebo, Arial, sans-serif">${compact ? "מוגז בפועל (CI 95%)" : "ממוצע המוגז בפועל + רווח סמך 95%"}</text>`;
+
+  if (showInflation) {
+    const secondX = compact ? legendRight - 190 : legendRight - 298;
+    legend +=
+      `<line x1="${secondX - 22}" y1="20" x2="${secondX}" y2="20" stroke="#f47267" stroke-width="3" stroke-dasharray="6 4"/>` +
+      `<text x="${secondX - 28}" y="25" direction="rtl" text-anchor="start" fill="#f8b4ae" font-size="${compact ? 13 : 14}" font-weight="700" font-family="Heebo, Arial, sans-serif">${compact ? "קו האינפלציה (למ״ס)" : "אילו היה צמוד לאינפלציה (למ״ס)"}</text>`;
+  }
+
+  const svgLabel = showInflation
+    ? "השוואה בגרף אחד: ממוצע המוגז הגדול בפועל (₪25.6 ל־₪27.9) מול מחיר צמוד לאינפלציה של הלמ״ס (₪25.6 ל־₪30.7) בשנים 2014 עד 2026"
+    : "ממוצע מחיר המוגז הגדול השנתי עם רווח סמך 95% בשנים 2014 עד 2026 בציר ממוקד מ־20 עד 34 שקל";
+
+  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(svgLabel)}">
+    ${grid.join("")}
+    ${axisNote}
+    ${bgDots}
+    ${ciBand}
+    ${gapRibbon}
+    ${inflationPath}
+    ${actualPath}
+    ${actualNodes}
+    ${inflationNodes}
+    ${directLabels}
+    ${gapCallout}
+    ${legend}
+  </svg>`;
+}
+
+function drawChart(): string {
+  // Unified focused trend & inflation chart (does not start at 0, draws inflation directly on the same chart)
+  if (state.step === "nominal" || state.step === "real" || state.series === "real") {
+    const showInflation = state.step === "real" || state.series === "real";
+    return drawFocusedInflationChart(showInflation);
+  }
+
+  const points = buildChartPoints(false);
+  lastPoints = points;
+  const trend = fitTrend(points);
+  const { rows: yearly } = buildYearlySeries();
+
+  const compact = window.innerWidth <= 720;
+  const width = compact ? 580 : 860;
+  const height = compact ? 380 : 465;
+  const padL = compact ? 50 : 58;
+  const padR = compact ? 18 : 26;
+  const padT = compact ? 50 : 50;
+  const padB = compact ? 48 : 54;
+  const fontSize = 14;
+
+  const xs = points.map((p) => p.x);
+  const xMin = points.length ? Math.floor(Math.min(...xs)) - 0.35 : 2011.6;
+  const xMax = 2027.2;
+  // Focused scatter range (starts at ₪12, not ₪0, so the distribution is much clearer)
+  const yMin = 12;
+  const yMax = 48;
+
+  const xScale = (x: number) => padL + ((x - xMin) / (xMax - xMin)) * (width - padL - padR);
+  const yScale = (y: number) => padT + ((yMax - y) / (yMax - yMin)) * (height - padT - padB);
+
+  const grid: string[] = [];
+  const yTicks = compact ? [15, 25, 35, 45] : [15, 20, 25, 30, 35, 40, 45];
+  for (const y of yTicks) {
+    const py = yScale(y);
+    grid.push(
+      `<line x1="${padL}" y1="${py.toFixed(1)}" x2="${width - padR}" y2="${py.toFixed(1)}" stroke="rgba(184,205,224,0.18)" stroke-width="1"/>`,
+      `<text x="${padL - 10}" y="${(py + 5).toFixed(1)}" direction="ltr" text-anchor="end" fill="#b8cde0" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">₪${y}</text>`,
+    );
+  }
+
+  const yearsToDraw = compact ? [2012, 2016, 2020, 2024, 2026] : [2012, 2014, 2016, 2018, 2020, 2022, 2024, 2026];
+  for (const year of yearsToDraw) {
+    const px = xScale(year);
+    grid.push(
+      `<text x="${px.toFixed(1)}" y="${height - 24}" direction="ltr" text-anchor="middle" fill="#b8cde0" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">${year}</text>`,
+    );
+  }
+
+  const axisNote = `<text x="${width - padR}" y="${height - 6}" direction="rtl" text-anchor="start" fill="#89a8c4" font-size="12" font-family="Heebo, Arial, sans-serif">ציר ממוקד: \u200E₪12 עד \u200E₪48 (כל נקודה = ביקורת אחת)</text>`;
 
   // Reference consensus line on step "all"
   let consensus = "";
-  if (state.step === "all" && state.series === "nominal") {
+  if (state.step === "all" && state.series !== "tone") {
     const y28 = yScale(28);
-    const boxW = compact ? 248 : 256;
-    const boxY = compact ? 8 : Number((y28 - 34).toFixed(1));
-    const textY = compact ? 27 : Number((y28 - 16).toFixed(1));
-    consensus =
-      `<line x1="${padL}" y1="${y28.toFixed(1)}" x2="${width - padR}" y2="${y28.toFixed(1)}" stroke="#38b6f5" stroke-width="1.85" stroke-dasharray="5 5"/>` +
-      `<rect x="${width - padR - boxW}" y="${boxY}" width="${boxW}" height="28" fill="#081726" fill-opacity="0.94" stroke="#38b6f5" stroke-width="1"/>` +
-      `<text x="${width - padR - 12}" y="${textY}" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="${fontSize}" font-weight="700" font-family="Heebo, Arial, sans-serif">מחיר הקונצנזוס: \u200E₪28 (80)</text>`;
+    consensus = `<line x1="${padL}" y1="${y28.toFixed(1)}" x2="${width - padR}" y2="${y28.toFixed(1)}" stroke="#38b6f5" stroke-width="1.85" stroke-dasharray="5 5"/>`;
   }
 
-  // Trend line + prediction band
-  let band = "";
-  let line = "";
-  let robustLine = "";
-  let annotation = "";
-  const showTrend = trend && state.step !== "all";
-  if (showTrend && trend) {
-    const samples: number[] = [];
-    for (let x = trend.x_min; x <= 2027.001; x += 0.25) samples.push(Math.min(x, 2027));
-    if (samples[samples.length - 1] !== 2027) samples.push(2027);
-    const preds = samples
-      .map((x) => ({ x, pred: predict(trend, x) }))
-      .filter((r): r is { x: number; pred: NonNullable<ReturnType<typeof predict>> } => r.pred != null);
-    if (preds.length) {
-      if (state.step === "nominal" || state.step === "real") {
-        const upper = preds.map((r) => `${xScale(r.x).toFixed(1)},${yScale(r.pred.high).toFixed(1)}`);
-        const lower = preds
-          .slice()
-          .reverse()
-          .map((r) => `${xScale(r.x).toFixed(1)},${yScale(r.pred.low).toFixed(1)}`);
-        band = `<polygon points="${upper.join(" ")} ${lower.join(" ")}" fill="rgba(56,182,245,0.14)" stroke="none"/>`;
-      }
-      const fitted = preds.filter((r) => r.x <= trend.x_max + 0.01);
-      const future = preds.filter((r) => r.x >= trend.x_max - 0.01);
-      const pathOf = (rows: typeof preds) =>
-        rows
-          .map((r, i) => `${i === 0 ? "M" : "L"}${xScale(r.x).toFixed(1)},${yScale(r.pred.y).toFixed(1)}`)
-          .join(" ");
-      line =
-        `<path d="${pathOf(fitted)}" fill="none" stroke="#38b6f5" stroke-width="2.8"/>` +
-        `<path d="${pathOf(future)}" fill="none" stroke="#38b6f5" stroke-width="2.8" stroke-dasharray="6 6"/>`;
-
-      const end2027 = predict(trend, 2027);
-      if (end2027 && (state.step === "nominal" || state.step === "real")) {
-        const ex = xScale(2027);
-        const ey = yScale(end2027.y);
-        const callout = compact
-          ? useReal
-            ? `מגמה ריאלית: ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה`
-            : `תחזית 2027: ${shekelFixed(end2027.y, 1)}`
-          : useReal
-            ? `מגמה ריאלית: ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה (אינפלציה 19.6%)`
-            : `תחזית 2027: ${shekelFixed(end2027.y, 1)} (מגמה ${shekelSigned(trend.slope_ils_per_year, 2)} בשנה)`;
-        const boxW = compact ? (useReal ? 256 : 196) : useReal ? 344 : 306;
-        const boxX = width - padR - boxW;
-        const boxY = 8;
-        annotation =
-          `<line x1="${ex.toFixed(1)}" y1="${(boxY + 28).toFixed(1)}" x2="${ex.toFixed(1)}" y2="${(ey - 6).toFixed(1)}" stroke="#38b6f5" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.75"/>` +
-          `<circle cx="${ex.toFixed(1)}" cy="${ey.toFixed(1)}" r="5.5" fill="#38b6f5" stroke="#081726" stroke-width="2"/>` +
-          `<rect x="${boxX}" y="${boxY}" width="${boxW}" height="28" fill="#081726" fill-opacity="0.94" stroke="#38b6f5" stroke-width="1"/>` +
-          `<text x="${width - padR - 12}" y="${boxY + 19}" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="${fontSize}" font-weight="700" font-family="Heebo, Arial, sans-serif">${esc(callout)}</text>`;
-      }
-    }
-    if (robust && (state.step === "nominal" || state.step === "real")) {
-      const x1 = trend.x_min;
-      const y1 = robust.intercept + robust.slope * x1;
-      const y2 = robust.intercept + robust.slope * 2027;
-      robustLine = `<path d="M${xScale(x1).toFixed(1)},${yScale(y1).toFixed(1)} L${xScale(2027).toFixed(1)},${yScale(y2).toFixed(1)}" fill="none" stroke="#f3f8fc" stroke-width="1.6" stroke-dasharray="2 5" opacity="0.72"/>`;
-    }
+  // Subtle actual trend + CBS inflation reference lines on scatter/outliers views
+  let refLines = "";
+  const inflRows = yearly.filter((r) => r.cpiIndexed != null);
+  if (inflRows.length >= 2 && state.step !== "tone") {
+    const dInfl = inflRows
+      .map((r, i) => `${i === 0 ? "M" : "L"}${xScale(r.year).toFixed(1)},${yScale(r.cpiIndexed!).toFixed(1)}`)
+      .join(" ");
+    const dAct = yearly
+      .map((r, i) => `${i === 0 ? "M" : "L"}${xScale(r.year).toFixed(1)},${yScale(r.mean).toFixed(1)}`)
+      .join(" ");
+    refLines =
+      `<path d="${dInfl}" fill="none" stroke="#f47267" stroke-width="2.2" stroke-dasharray="6 4" opacity="0.82"/>` +
+      `<path d="${dAct}" fill="none" stroke="#38b6f5" stroke-width="2.4" opacity="0.88"/>`;
   }
 
   const limit = trend?.residual_se ? 2.5 * trend.residual_se : Infinity;
@@ -678,14 +848,14 @@ function drawChart(): string {
       const isOutlier = trend != null && Math.abs(resid) > limit;
       const isSelected = state.selectedIdx === p.index;
       const fill = dotColor(p, state.step, state.series, isOutlier);
-      const baseR = compact ? 4.8 : 4.2;
+      const baseR = compact ? 4.6 : 4.2;
       const r = isSelected ? 7.8 : isOutlier && state.step === "outliers" ? 6.8 : baseR;
       const stroke = isSelected
         ? ` stroke="#f3f8fc" stroke-width="2.5"`
         : isOutlier
           ? ` stroke="#f3f8fc" stroke-width="1.5"`
           : "";
-      const opacity = state.step === "outliers" && !isOutlier && !isSelected ? "0.42" : "0.92";
+      const opacity = state.step === "outliers" && !isOutlier && !isSelected ? "0.38" : "0.92";
 
       if (state.step === "outliers" && isOutlier && (!compact || p.y >= 40 || p.y <= 15)) {
         const yOff = resid > 0 ? -12 : 21;
@@ -702,35 +872,55 @@ function drawChart(): string {
     .join("");
 
   let legend = "";
+  const rightX = width - padR;
   if (state.series === "tone" || state.step === "tone") {
-    const gap = compact ? 86 : 96;
+    const meanOf = (s: Sent) => {
+      const ps = points.filter((p) => p.row.sent === s).map((p) => p.y);
+      return ps.length ? shekelFixed(ps.reduce((a, b) => a + b, 0) / ps.length, 1) : "";
+    };
+    const gap = compact ? 156 : 196;
     const items = [
-      { label: "חיובית", color: "#38b6f5", x: width - padR - 4 },
-      { label: "מעורבת", color: "#e69d45", x: width - padR - gap },
-      { label: "קטילה", color: "#f47267", x: width - padR - gap * 2 },
+      { label: `חיובית (${meanOf("positive")})`, color: "#38b6f5", x: rightX - 6 },
+      { label: `מעורבת (${meanOf("mixed")})`, color: "#e69d45", x: rightX - 6 - gap },
+      { label: `קטילה (${meanOf("panned")})`, color: "#f47267", x: rightX - 6 - gap * 2 },
     ];
     legend = items
       .map(
         (it) =>
-          `<circle cx="${it.x}" cy="18" r="5.5" fill="${it.color}"/>` +
-          `<text x="${it.x - 11}" y="23" text-anchor="start" direction="rtl" fill="#f3f8fc" font-size="${fontSize}" font-family="Heebo, Arial, sans-serif">${it.label}</text>`,
+          `<circle cx="${it.x}" cy="20" r="5.5" fill="${it.color}"/>` +
+          `<text x="${it.x - 11}" y="25" direction="rtl" text-anchor="start" fill="#f3f8fc" font-size="${compact ? 13 : 14}" font-weight="700" font-family="Heebo, Arial, sans-serif">${esc(it.label)}</text>`,
       )
       .join("");
+  } else if (state.step === "outliers") {
+    const x2 = compact ? rightX - 208 : rightX - 245;
+    const x3 = compact ? rightX - 318 : rightX - 390;
+    legend =
+      `<circle cx="${rightX - 6}" cy="20" r="5.5" fill="#f47267" stroke="#f3f8fc" stroke-width="1.4"/>` +
+      `<text x="${rightX - 17}" y="25" direction="rtl" text-anchor="start" fill="#f3f8fc" font-size="${compact ? 13 : 14}" font-weight="700" font-family="Heebo, Arial, sans-serif">${compact ? "חריגה (>2.5 SD)" : "חריגה מעל 2.5 סטיות תקן"}</text>` +
+      `<line x1="${x2 - 18}" y1="20" x2="${x2}" y2="20" stroke="#38b6f5" stroke-width="2.6"/>` +
+      `<text x="${x2 - 24}" y="25" direction="rtl" text-anchor="start" fill="#b8cde0" font-size="${compact ? 13 : 14}" font-weight="700" font-family="Heebo, Arial, sans-serif">ממוצע</text>` +
+      `<line x1="${x3 - 18}" y1="20" x2="${x3}" y2="20" stroke="#f47267" stroke-width="2.4" stroke-dasharray="5 4"/>` +
+      `<text x="${x3 - 24}" y="25" direction="rtl" text-anchor="start" fill="#f8b4ae" font-size="${compact ? 13 : 14}" font-weight="700" font-family="Heebo, Arial, sans-serif">אינפלציה</text>`;
+  } else {
+    // Chapter 1 ("all"): self-explanatory legend for consensus ₪28, actual mean, and CBS inflation
+    const x2 = compact ? rightX - 210 : rightX - 256;
+    const x3 = compact ? rightX - 344 : rightX - 424;
+    legend =
+      `<circle cx="${rightX - 6}" cy="20" r="5" fill="#38b6f5"/>` +
+      `<text x="${rightX - 17}" y="25" direction="rtl" text-anchor="start" fill="#f3f8fc" font-size="${compact ? 13 : 14}" font-weight="700" font-family="Heebo, Arial, sans-serif">${compact ? "הכי נפוץ: 28 שקל (80)" : "הכי נפוץ: \u200E₪28 (80 בקבוקים)"}</text>` +
+      `<line x1="${x2 - 18}" y1="20" x2="${x2}" y2="20" stroke="#38b6f5" stroke-width="2.6"/>` +
+      `<text x="${x2 - 24}" y="25" direction="rtl" text-anchor="start" fill="#b8cde0" font-size="${compact ? 13 : 14}" font-weight="700" font-family="Heebo, Arial, sans-serif">ממוצע בפועל</text>` +
+      `<line x1="${x3 - 18}" y1="20" x2="${x3}" y2="20" stroke="#f47267" stroke-width="2.4" stroke-dasharray="5 4"/>` +
+      `<text x="${x3 - 24}" y="25" direction="rtl" text-anchor="start" fill="#f8b4ae" font-size="${compact ? 13 : 14}" font-weight="700" font-family="Heebo, Arial, sans-serif">קו האינפלציה</text>`;
   }
 
-  const svgLabel = useReal
-    ? "גרף מחיר בקבוק מוגז גדול בשקלי 2025 צמודי מדד מ־2012 עד 2026"
-    : "גרף מחיר בקבוק מוגז גדול בתפריט מ־2012 עד 2026 עם תחזית ל־2027";
-
-  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(svgLabel)}">
+  return `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="גרף כל 348 מחירי בקבוק המוגז הגדול בביקורות שגיא כהן (ציר ממוקד מ־12 עד 48 שקל)">
     ${grid.join("")}
+    ${axisNote}
     ${consensus}
-    ${band}
-    ${line}
-    ${robustLine}
+    ${refLines}
     ${dots}
     ${outlierLabels.join("")}
-    ${annotation}
     ${legend}
   </svg>`;
 }
@@ -768,42 +958,31 @@ function renderInspector(idx: number | null): void {
 
 function renderStatGrid(): string {
   if (!dataset) return "";
-  const useReal = state.series === "real";
-  const points = buildChartPoints(useReal);
-  const base = analysis?.cpi.base_year ?? 2025;
-  const values = points.map((p) => p.y);
-  const mean = values.length ? shekel(values.reduce((s, v) => s + v, 0) / values.length) : "ללא";
-  const med = values.length ? shekel(medianOf(values)) : "ללא";
-  const dear = points.length ? [...points].sort((a, b) => b.y - a.y)[0] : null;
-  const trend = fitTrend(points);
-  const robust = theilSen(points);
-  const band2027 = trend ? predict(trend, 2027) : null;
+  const { rows } = buildYearlySeries();
+  const r2014 = rows.find((r) => r.year === 2014);
+  const latest = rows[rows.length - 1];
+  const realTrend = fitTrend(buildChartPoints(true));
+
+  const actual2026 = latest ? shekelFixed(latest.mean, 1) : "ללא";
+  const infl2026 = latest?.cpiIndexed != null ? shekelFixed(latest.cpiIndexed, 1) : "ללא";
+  const gap2026 = latest?.cpiIndexed != null ? shekelSigned(latest.mean - latest.cpiIndexed, 1) : "ללא";
+  const nomPct = r2014 && latest ? Math.round(((latest.mean - r2014.mean) / r2014.mean) * 1000) / 10 : 8.7;
+  const cpi2014 = annualCpi(2014);
+  const cpiLatest = latest ? annualCpi(latest.year) : null;
+  const cpiPct = cpi2014 && cpiLatest ? Math.round(((cpiLatest - cpi2014) / cpi2014) * 1000) / 10 : 19.6;
 
   const fig = (val: string, label: string, sub?: string) =>
     `<p><span class="tone-num num">${esc(val)}</span><span class="k">${esc(label)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ""}</p>`;
 
-  const slopeText = trend
-    ? `${shekelSigned(trend.slope_ils_per_year, 2)} בשנה`
-    : "ללא";
-  const slopeSub =
-    trend && robust
-      ? useReal
-        ? `מדד המחירים עלה ב־19.6% מ־2014, והמים עלו רק ב־8.9% (תייל־סן: ${shekelSigned(robust.slope, 2)}, p < 0.001).`
-        : `זחילה איטית בתפריט (תייל־סן: ${shekelSigned(robust.slope, 2)} בשנה, r² = ${trend.r_squared.toFixed(2)}).`
-      : "";
-
-  const forecastVal = band2027 ? shekelFixed(band2027.y, 1) : "ללא";
-  const forecastSub = band2027
-    ? useReal
-      ? `לו המים היו צמודים לאינפלציה מ־2014, מחירם ב־2026 היה עומד על \u200E₪30.8.`
-      : `רווח חיזוי 95%: ${shekelFixed(band2027.low, 1)} עד ${shekelFixed(band2027.high, 1)}. תכננו תקציב בהתאם.`
+  const realSlopeSub = realTrend
+    ? `בשקלי 2025: ירידה ריאלית של ${shekelFixed(Math.abs(realTrend.slope_ils_per_year), 2)} בשנה (p < 0.001).`
     : "";
 
   return `<div class="figures">
     ${fig(dataset.counts.priced.toLocaleString("he-IL"), "בקבוקים מאומתים", `מתוך ${dataset.counts.reviews.toLocaleString("he-IL")} ביקורות בארכיון.`)}
-    ${fig(med, useReal ? `חציון בשקלי ${base}` : "חציון מחיר הבקבוק", `ממוצע: ${mean}. השיא: ${dear ? `${shekel(dear.y)} (${placeName(dear.row)})` : "ללא"}.`)}
-    ${fig(slopeText, useReal ? `שיפוע ריאלי (שקלי ${base})` : "שיפוע שנתי בתפריט", slopeSub)}
-    ${fig(forecastVal, "תחזית ל־2027", forecastSub)}
+    ${fig(actual2026, `ממוצע ${latest?.year ?? 2026} בפועל`, `חציון ${latest ? shekel(latest.median) : "₪28"} · עלייה של +${nomPct}% בלבד מ־2014.`)}
+    ${fig(infl2026, "אילו היה צמוד לאינפלציה", `מדד המחירים לצרכן (למ״ס) עלה ב־+${cpiPct}% מ־2014.`)}
+    ${fig(gap2026, "הפער מתחת לאינפלציה", realSlopeSub)}
   </div>`;
 }
 
@@ -814,7 +993,7 @@ function renderCaveat(): void {
   const priced = pricedRows();
   const unnamed = dataset.records.filter(noUnit).length;
   const compedN = dataset.records.filter(comped).length;
-  host.textContent = `גילוי נאות סטטיסטי: המדד נשען על ${priced.length} מחירים מאומתים בשנים 2012 ו־2014 עד 2026 (בשנת 2013 נפתחו ארבע ביקורות אך אף אחת מהן לא נקבה במחיר הבקבוק). ${unnamed} ביקורות נוספות מזכירות מוגז גדול בלי מחיר ליחידה, מהן ${compedN} שהודפסו כ־0 שקל עם כוכבית ונספרות כהזמנה על חשבון הבית. את תחזית 2027 כדאי לקחת כספורט אינטלקטואלי, לא כהמלצת השקעה.`;
+  host.textContent = `גילוי נאות סטטיסטי: המדד נשען על ${priced.length} מחירים מאומתים בשנים 2012 ו־2014 עד 2026 (בשנת 2013 נפתחו ארבע ביקורות אך אף אחת מהן לא נקבה במחיר הבקבוק). קו האינפלציה מעוגן לממוצע 2014 (השנה המלאה הראשונה, n = 24) ומוכפל בשינוי מדד המחירים לצרכן הכללי של הלמ״ס. ${unnamed} ביקורות נוספות מזכירות מוגז גדול בלי מחיר ליחידה, מהן ${compedN} שנספרות כהזמנה על חשבון הבית.`;
 }
 
 let manualLockScrollY: number | null = null;
@@ -827,25 +1006,29 @@ function renderTrend(): void {
   const caption = document.querySelector("#stage-caption");
   if (!controls || !chart || !stats || !caption) return;
 
-  const base = analysis?.cpi.base_year ?? 2025;
   caption.textContent = stageCaptionFor(state.step, state.series);
 
   controls.innerHTML = `<div class="seg" role="radiogroup" aria-label="תצוגת הגרף">
-    <label><input type="radio" name="series" value="nominal" ${state.series === "nominal" ? "checked" : ""}/> מחיר בתפריט</label>
-    <label><input type="radio" name="series" value="real" ${state.series === "real" ? "checked" : ""}/> שקלי ${esc(String(base))}</label>
+    <label><input type="radio" name="series" value="real" ${state.series === "real" ? "checked" : ""}/> מול האינפלציה</label>
+    <label><input type="radio" name="series" value="nominal" ${state.series === "nominal" ? "checked" : ""}/> כל הבקבוקים</label>
     <label><input type="radio" name="series" value="tone" ${state.series === "tone" ? "checked" : ""}/> לפי סנטימנט</label>
   </div>`;
 
   controls.querySelectorAll<HTMLInputElement>('input[name="series"]').forEach((input) => {
-    input.addEventListener("change", () => {
-      if (!input.checked) return;
+    const applyChoice = () => {
       manualLockScrollY = window.scrollY;
       state.series = input.value as SeriesKey;
       if (state.series === "real") state.step = "real";
       else if (state.series === "tone") state.step = "tone";
-      else if (state.step === "real" || state.step === "tone") state.step = "nominal";
+      else state.step = "all";
       syncStepHighlights();
       renderTrend();
+    };
+    input.addEventListener("change", () => {
+      if (input.checked) applyChoice();
+    });
+    input.addEventListener("click", () => {
+      if (input.value === "nominal" && state.step !== "all") applyChoice();
     });
   });
 
@@ -1017,39 +1200,24 @@ function setupScrollytelling(): void {
   mq.addEventListener("change", () => renderTrend());
 }
 
-function meanCi95(values: number[]): { mean: number; low: number; high: number } | null {
-  const n = values.length;
-  if (n < 2) return null;
-  const mean = values.reduce((s, v) => s + v, 0) / n;
-  const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / (n - 1);
-  const se = Math.sqrt(variance / n);
-  const pad = tCrit95(n - 1) * se;
-  return { mean, low: mean - pad, high: mean + pad };
-}
-
 function renderYears(): void {
   if (!dataset) return;
   const host = document.querySelector("#years-table");
   const note = document.querySelector("#years-note");
   if (!host || !note) return;
 
-  const useReal = state.series === "real";
-  const base = analysis?.cpi.base_year ?? 2025;
+  const { anchor2014, cpi2014 } = buildYearlySeries();
   const byYear = new Map<number, { n: number; prices: number[] }>();
   for (const row of dataset.records) {
     if (!row.date) continue;
     const year = Number(row.date.slice(0, 4));
     const bucket = byYear.get(year) ?? { n: 0, prices: [] };
     bucket.n += 1;
-    if (row.price != null) {
-      const val = useReal ? realShekels(row.price, row.date) : row.price;
-      if (val != null) bucket.prices.push(val);
-    }
+    if (row.price != null) bucket.prices.push(row.price);
     byYear.set(year, bucket);
   }
   const years = [...byYear.keys()].sort((a, b) => b - a);
-  const unitNote = useReal ? `מוצג בשקלי ${base} (צמוד מדד הלמ״ס). ` : "";
-  note.textContent = `${unitNote}החציונים, הממוצעים ורווחי הסמך (95% CI לפי התפלגות t עם n−1 דרגות חופש) מחושבים רק מביקורות עם מחיר מאומת לבקבוק אחד. ב־2013 לא צוין מחיר בארבע הביקורות שנבדקו.`;
+  note.textContent = `החציונים, הממוצעים ורווחי הסמך (95% CI לפי התפלגות t עם n−1 דרגות חופש) מחושבים מביקורות עם מחיר מאומת. העמודה ״צמוד אינפלציה״ מראה כמה היה עולה בקבוק ממוצע מ־2014 (${anchor2014 != null ? shekelFixed(anchor2014, 1) : "₪25.6"}) לפי מדד המחירים לצרכן של הלמ״ס.`;
 
   const rows = years
     .map((year) => {
@@ -1059,6 +1227,8 @@ function renderYears(): void {
       const mean = prices.length ? shekel(prices.reduce((s, v) => s + v, 0) / prices.length) : "אין";
       const ci = meanCi95(prices);
       const ciText = ci ? `${shekelFixed(ci.low, 1)} עד ${shekelFixed(ci.high, 1)}` : "אין";
+      const cpiY = year >= 2014 ? annualCpi(year) : null;
+      const inflVal = anchor2014 != null && cpi2014 && cpiY ? shekelFixed(anchor2014 * (cpiY / cpi2014), 1) : "אין";
       return `<tr>
         <td class="num">${year}</td>
         <td class="num">${b?.n ?? 0}</td>
@@ -1066,13 +1236,14 @@ function renderYears(): void {
         <td class="num">${esc(med)}</td>
         <td class="num">${esc(mean)}</td>
         <td class="num">${esc(ciText)}</td>
+        <td class="num">${esc(inflVal)}</td>
       </tr>`;
     })
     .join("");
 
   host.innerHTML = `<table class="year-table">
-    <caption class="sr-only">ביקורות, מחירי מוגז גדול ורווחי סמך 95% לפי שנה</caption>
-    <thead><tr><th>שנה</th><th>ביקורות</th><th>עם מחיר מאומת</th><th>חציון</th><th>ממוצע</th><th>רווח סמך 95% (CI)</th></tr></thead>
+    <caption class="sr-only">ביקורות, מחירי מוגז גדול, רווחי סמך 95% ומחיר צמוד אינפלציה לפי שנה</caption>
+    <thead><tr><th>שנה</th><th>ביקורות</th><th>עם מחיר</th><th>חציון</th><th>ממוצע בפועל</th><th>רווח סמך 95% (CI)</th><th>צמוד אינפלציה</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>`;
 }
